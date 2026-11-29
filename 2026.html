@@ -707,7 +707,14 @@
                     console.error('Manual save failed:', err);
                     if (isSupabaseQuotaError(err)) {
                         remoteSyncBlockedByQuota = true;
-                        alert('خزمەتگوزاری Supabase بەهۆی تێپەڕینی کۆتای دەرچوونی داتا وەستاوە. گۆڕانکارییەکان تەنها لەم ئامێرەدا پارێزراون و بۆ مۆبایل ناچن تا خاوەنی پڕۆژە کۆتا چارەسەر بکات (پلانی بەرزتر یان لابردنی spend cap).');
+                        const currentLang = localStorage.getItem('app_lang') || 'ku';
+                        if (currentLang === 'ar') {
+                            alert('تم الحفظ على هذا الجهاز بنجاح.\nالمزامنة عبر Supabase متوقفة بسبب تجاوز حد البيانات. غيّر خطة المشروع أو أزل spend cap حتى يعود الحفظ على الجوال والآيباد.');
+                        } else if (currentLang === 'en') {
+                            alert('Saved successfully on this device.\nSupabase sync is stopped because the egress quota was exceeded. Upgrade the project plan or remove the spend cap to restore mobile and iPad sync.');
+                        } else {
+                            alert('سەیڤکردن لەم ئامێرە سەرکەوتوو بوو.\nهاوسەنگکردنی Supabase وەستا بەهۆی تێپەڕینی کۆتای داتاکان. پلانی پڕۆژە بەرز بکەوە یان spend cap لاببە تا سەیڤکردن لە مۆبایل و ئایپاد کار بکاتەوە.');
+                        }
                     } else {
                         alert('سەیڤکردنی داتا لە کڵاود سەرکەوتوو نەبوو؛ گۆڕانکارییەکان تەنها لەم ئامێرەدا پارێزراون.\n\nهۆکار: ' + (err.message || String(err)));
                     }

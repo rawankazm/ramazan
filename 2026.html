@@ -672,6 +672,17 @@
                 alert('سەیڤکردنی ناوخۆیی سەرکەوتوو نەبوو؛ داتای ئەم ئامێرە نەتوانرا پارێزرێت.');
                 return;
             }
+            if (remoteSyncBlockedByQuota) {
+                const currentLang = localStorage.getItem('app_lang') || 'ku';
+                if (currentLang === 'ar') {
+                    alert('تم الحفظ على هذا الجهاز بنجاح. المزامنة السحابية معلقة مؤقتاً.');
+                } else if (currentLang === 'en') {
+                    alert('Saved successfully on this device. Cloud sync is temporarily suspended.');
+                } else {
+                    alert('سەیڤکردن لەم ئامێرە سەرکەوتوو بوو. هاوسەنگکردنی کڵاود لە ئێستادا وەستاوە.');
+                }
+                return;
+            }
             if (supabaseClient) {
                 const allData = JSON.parse(localStorage.getItem(STORAGE_KEY));
                 const finalizedVal = localStorage.getItem(STORAGE_KEY + '_finalized');

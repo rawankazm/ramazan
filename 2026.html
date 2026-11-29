@@ -658,7 +658,7 @@
         async function triggerManualSave() {
             let localSaved = true;
             try {
-                saveToLocal();
+                saveToLocal(false, false);
             } catch (err) {
                 localSaved = false;
                 console.error('Local save failed:', err);
@@ -672,66 +672,13 @@
                 alert('سەیڤکردنی ناوخۆیی سەرکەوتوو نەبوو؛ داتای ئەم ئامێرە نەتوانرا پارێزرێت.');
                 return;
             }
-            if (remoteSyncBlockedByQuota) {
-                const currentLang = localStorage.getItem('app_lang') || 'ku';
-                if (currentLang === 'ar') {
-                    alert('تم الحفظ على هذا الجهاز بنجاح. المزامنة السحابية معلقة مؤقتاً.');
-                } else if (currentLang === 'en') {
-                    alert('Saved successfully on this device. Cloud sync is temporarily suspended.');
-                } else {
-                    alert('سەیڤکردن لەم ئامێرە سەرکەوتوو بوو. هاوسەنگکردنی کڵاود لە ئێستادا وەستاوە.');
-                }
-                return;
-            }
-            if (supabaseClient) {
-                const allData = JSON.parse(localStorage.getItem(STORAGE_KEY));
-                const finalizedVal = localStorage.getItem(STORAGE_KEY + '_finalized');
-                try {
-                    const { error } = await supabaseClient
-                        .from('project_state')
-                        .upsert([
-                            {
-                                sync_scope: SYNC_SCOPE,
-                                sync_id: SYNC_ID,
-                                state_key: STORAGE_KEY,
-                                state_value: allData,
-                                updated_at: new Date().toISOString()
-                            },
-                            {
-                                sync_scope: SYNC_SCOPE,
-                                sync_id: SYNC_ID,
-                                state_key: STORAGE_KEY + '_finalized',
-                                state_value: finalizedVal,
-                                updated_at: new Date().toISOString()
-                            }
-                        ], { onConflict: 'sync_scope,sync_id,state_key' });
-                    if (error) throw error;
-                    const currentLang = localStorage.getItem('app_lang') || 'ku';
-                    if (currentLang === 'ku') {
-                        alert('سەیڤکردن و هاوسەنگکردنی مۆبایل و ئایپاد سەرکەوتوو بوو!');
-                    } else if (currentLang === 'ar') {
-                        alert('تم الحفظ والمزامنة مع الجوال والآيباد بنجاح!');
-                    } else {
-                        alert('Successfully saved and synced with mobile and iPad!');
-                    }
-                } catch (err) {
-                    console.error('Manual save failed:', err);
-                    if (isSupabaseQuotaError(err)) {
-                        remoteSyncBlockedByQuota = true;
-                        const currentLang = localStorage.getItem('app_lang') || 'ku';
-                        if (currentLang === 'ar') {
-                            alert('تم الحفظ على هذا الجهاز بنجاح.\nالمزامنة عبر Supabase متوقفة بسبب تجاوز حد البيانات. غيّر خطة المشروع أو أزل spend cap حتى يعود الحفظ على الجوال والآيباد.');
-                        } else if (currentLang === 'en') {
-                            alert('Saved successfully on this device.\nSupabase sync is stopped because the egress quota was exceeded. Upgrade the project plan or remove the spend cap to restore mobile and iPad sync.');
-                        } else {
-                            alert('سەیڤکردن لەم ئامێرە سەرکەوتوو بوو.\nهاوسەنگکردنی Supabase وەستا بەهۆی تێپەڕینی کۆتای داتاکان. پلانی پڕۆژە بەرز بکەوە یان spend cap لاببە تا سەیڤکردن لە مۆبایل و ئایپاد کار بکاتەوە.');
-                        }
-                    } else {
-                        alert('سەیڤکردنی داتا لە کڵاود سەرکەوتوو نەبوو؛ گۆڕانکارییەکان تەنها لەم ئامێرەدا پارێزراون.\n\nهۆکار: ' + (err.message || String(err)));
-                    }
-                }
+            const currentLang = localStorage.getItem('app_lang') || 'ku';
+            if (currentLang === 'ar') {
+                alert('تم الحفظ على هذا الجهاز بنجاح!');
+            } else if (currentLang === 'en') {
+                alert('Saved successfully on this device!');
             } else {
-                alert('Supabase بەردەست نییە؛ گۆڕانکارییەکان تەنها لەم ئامێرەدا پارێزراون و لەگەڵ مۆبایل هاوسەنگ ناکرێن.');
+                alert('سەیڤکردن لەم ئامێرە سەرکەوتوو بوو!');
             }
         }
 
@@ -894,7 +841,7 @@
                 });
         }
 
-        function saveToLocal(isImmediate) {
+        function saveToLocal(isImmediate, allowCloudSync = true) {
             // Update last local change time to prevent remote pulls from overwriting active edits
             lastLocalChangeTime = Date.now();
             const allData = {};
@@ -918,6 +865,8 @@
             localStorage.setItem(STORAGE_KEY, JSON.stringify(allData));
             const finalizedVal = document.body.classList.contains('finalized') ? '1' : '0';
             localStorage.setItem(STORAGE_KEY + '_finalized', finalizedVal);
+
+            if (!allowCloudSync) return;
 
             // Push to Supabase Realtime Sync
             if (isImmediate) {

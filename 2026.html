@@ -541,16 +541,16 @@
         }
 
         // --- Supabase Realtime Sync Configuration ---
-        const SUPABASE_URL = 'https://xjdcspnwzsxnnuvszsmu.supabase.co';
-        const SUPABASE_ANON_KEY = 'sb_publishable_4X9F_Pw_gswGnO6OcDnuXw_qI_ETiYK';
-        const supabaseClient = window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
-        const SYNC_SCOPE = 'client';
-        const SYNC_ID = 'shared_ramazan_2026';
-        let isSyncingFromRemote = false;
-        let pushDebounceTimer = null;
-        const pendingRemoteStates = new Map();
-        let isPullingFromRemote = false;
-        let remoteSyncBlockedByQuota = false;
+       const SUPABASE_URL = 'https://xjdcspnwzsxnnuvszsmu.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_lXGhCxRqJeE-i7E0wyNhPQ_beMK9fll';
+const supabaseClient = window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+const SYNC_SCOPE = 'client';
+const SYNC_ID = 'shared_ramazan_2026';
+let isSyncingFromRemote = false;
+let pushDebounceTimer = null;
+const pendingRemoteStates = new Map();
+let isPullingFromRemote = false;
+let remoteSyncBlockedByQuota = false;
 
         function isSupabaseQuotaError(error) {
             const message = error && error.message ? error.message : String(error || '');

@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Main_System - 2026</title>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <style>
         body { 
@@ -156,6 +157,8 @@
                 <button class="add-btn toolbar-btn toolbar-back-btn" onclick="history.back()"><span data-i18n="btn_back">گەڕانەوە</span> ⬅️</button>
                 <button class="add-btn toolbar-btn toolbar-home-btn" onclick="window.location.href='Dashboard.html'">🏠 <span data-i18n="btn_home">هۆم</span></button>
                 <button class="add-btn toolbar-btn toolbar-export-btn" onclick="exportToExcel()">💾 <span data-i18n="btn_export">سەیڤکردن (Excel)</span></button>
+                <input type="file" id="excelImportFile" accept=".xlsx,.xls,.csv" hidden onchange="importFromExcel(this)">
+                <button class="add-btn toolbar-btn toolbar-export-btn" onclick="document.getElementById('excelImportFile').click()">📥 <span data-i18n="btn_import">دانانی Excel</span></button>
                 <button class="add-btn toolbar-btn toolbar-save-btn sync-save-btn" onclick="triggerManualSave()">💾 <span data-i18n="btn_save">سەیڤکردن (مۆبایل و ئایپاد)</span></button>
             </div>
 
@@ -1198,13 +1201,142 @@ let remoteSyncBlockedByQuota = false;
                         else rowData.push(input.value);
                     } else rowData.push(col.innerText);
                 });
-                csvContent += rowData.join(",") + "\n";
+                csvContent += rowData.map(value => `"${String(value).replace(/"/g, '""')}"`).join(",") + "\n";
             });
             const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
             const link = document.createElement("a");
             link.href = URL.createObjectURL(blob);
             link.download = `Main_System_2026_${document.getElementById('monthDisplay').innerText}.csv`;
             link.click();
+            setTimeout(() => URL.revokeObjectURL(link.href), 0);
+        }
+
+        function parseExcelDate(value) {
+            if (value instanceof Date && !Number.isNaN(value.getTime())) {
+                return `${String(value.getDate()).padStart(2, '0')}/${String(value.getMonth() + 1).padStart(2, '0')}/${value.getFullYear()}`;
+            }
+            if (typeof value === 'number' && window.XLSX) {
+                const date = XLSX.SSF.parse_date_code(value);
+                if (date) {
+                    return `${String(date.d).padStart(2, '0')}/${String(date.m).padStart(2, '0')}/${date.y}`;
+                }
+            }
+            const text = String(value == null ? '' : value).trim();
+            const isoDate = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+            if (isoDate) {
+                return `${isoDate[3].padStart(2, '0')}/${isoDate[2].padStart(2, '0')}/${isoDate[1]}`;
+            }
+            return text;
+        }
+
+        function isImportHeaderRow(row) {
+            const first = String(row[0] == null ? '' : row[0]).trim().toLowerCase();
+            const second = String(row[1] == null ? '' : row[1]).trim().toLowerCase();
+            return ['#', 'no', 'number', 'row', 'ڕیز'].includes(first) ||
+                /company|کۆمپانیا|الشركة/.test(first) ||
+                /company|کۆمپانیا|الشركة/.test(second);
+        }
+
+        function isImportFooterRow(row) {
+            const first = String(row[0] == null ? '' : row[0]).trim().toLowerCase();
+            return /total|کۆیی|المجموع/.test(first);
+        }
+
+        function isEmptyImportDataRow(row, offset) {
+            const valueColumns = [0, 1, 4, 5, 6, 8, 10, 11, 12, 13, 15];
+            const hasValue = valueColumns.some(column => String(row[offset + column] == null ? '' : row[offset + column]).trim());
+            const hasCheckedValue = [3, 9, 14].some(column => parseImportCheckbox(row[offset + column]));
+            return !hasValue && !hasCheckedValue;
+        }
+
+        function isBlankImportTarget(row) {
+            const inputs = Array.from(row.querySelectorAll('input'));
+            return inputs.every((input, index) => {
+                if (input.type === 'checkbox') return !input.checked;
+                if ([2, 7].includes(index)) return true;
+                return !input.value.trim();
+            });
+        }
+
+        function parseImportCheckbox(value) {
+            if (value === true || value === 1) return true;
+            return /^(true|yes|y|1|x|بەڵێ|نعم|صح)$/i.test(String(value == null ? '' : value).trim());
+        }
+
+        async function importFromExcel(fileInput) {
+            const file = fileInput.files && fileInput.files[0];
+            if (!file) return;
+
+            const lang = localStorage.getItem(LANG_KEY) || 'ku';
+            try {
+                if (!window.XLSX) throw new Error('Excel reader is unavailable. Check your internet connection and try again.');
+                const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true });
+                const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+                if (!firstSheet) throw new Error('The selected file does not contain a worksheet.');
+
+                const rows = XLSX.utils.sheet_to_json(firstSheet, { header: 1, raw: true, defval: '' });
+                if (!rows.length) {
+                    alert(i18n[lang].import_empty);
+                    return;
+                }
+
+                const hasHeader = isImportHeaderRow(rows[0]);
+                const hasIndexColumn = hasHeader
+                    ? ['#', 'no', 'number', 'row', 'ڕیز'].includes(String(rows[0][0] == null ? '' : rows[0][0]).trim().toLowerCase())
+                    : rows.some(row => row.length >= 17);
+                const startIndex = hasHeader ? 1 : 0;
+                const tbody = document.querySelector('.active-table .table-body');
+                if (!tbody) throw new Error('No active month table is available.');
+
+                let importedCount = 0;
+                for (let rowIndex = startIndex; rowIndex < rows.length; rowIndex++) {
+                    const rowData = rows[rowIndex];
+                    const offset = hasIndexColumn ? 1 : 0;
+                    if (isImportFooterRow(rowData) || isEmptyImportDataRow(rowData, offset)) continue;
+                    const targetRow = Array.from(tbody.rows).find(isBlankImportTarget);
+                    if (!targetRow) createEmptyRow(tbody, activeMonthGlobal);
+                    const row = targetRow || tbody.lastElementChild;
+                    const inputs = Array.from(row.querySelectorAll('input'));
+                    const values = {
+                        0: rowData[offset] || '',
+                        1: rowData[offset + 1] || '',
+                        2: parseExcelDate(rowData[offset + 2]) || getDefaultDateString(activeMonthGlobal),
+                        4: rowData[offset + 4] || '',
+                        5: rowData[offset + 5] || '',
+                        6: rowData[offset + 6] || '',
+                        8: rowData[offset + 8] || '',
+                        10: rowData[offset + 10] || '',
+                        11: rowData[offset + 11] || '',
+                        12: rowData[offset + 12] || '',
+                        15: rowData[offset + 15] || ''
+                    };
+                    Object.keys(values).forEach(index => {
+                        inputs[index].value = String(values[index]);
+                    });
+                    inputs[3].checked = parseImportCheckbox(rowData[offset + 3]);
+                    inputs[9].checked = parseImportCheckbox(rowData[offset + 9]);
+                    inputs[14].checked = parseImportCheckbox(rowData[offset + 14]);
+                    inputs[7].value = Math.round((parseFloat(inputs[5].value) || 0) * (parseFloat(inputs[6].value) || 0));
+                    importedCount++;
+                }
+
+                if (!importedCount) {
+                    alert(i18n[lang].import_no_rows);
+                    return;
+                }
+
+                renumber(tbody);
+                filterTable();
+                applyDriverEditModeBasedOnViewport();
+                adjustAllInputsWidth();
+                saveToLocal();
+                alert(i18n[lang].import_success.replace('{count}', importedCount));
+            } catch (error) {
+                console.error('Excel import failed:', error);
+                alert(i18n[lang].import_error + '\n\n' + (error.message || String(error)));
+            } finally {
+                fileInput.value = '';
+            }
         }
 
         function toggleArchive() {
@@ -1267,19 +1399,22 @@ let remoteSyncBlockedByQuota = false;
         ];
         const i18n = {
             ku: {
-                btn_pdf: 'دابەزاندن بە PDF', btn_archive: 'ئەڕشیڤی ساڵانە', btn_add: 'زیادکردنی ڕیز', btn_back: 'گەڕانەوە', btn_home: 'هۆم', btn_export: 'ڕاکێشان (Excel)', btn_driver: 'تەنها بۆ سایەق', btn_finalize: 'تەواوکردن',
+                btn_pdf: 'دابەزاندن بە PDF', btn_archive: 'ئەڕشیڤی ساڵانە', btn_add: 'زیادکردنی ڕیز', btn_back: 'گەڕانەوە', btn_home: 'هۆم', btn_export: 'ڕاکێشان (Excel)', btn_import: 'دانانی Excel', btn_driver: 'تەنها بۆ سایەق', btn_finalize: 'تەواوکردن',
+                import_empty: 'فایلی Excel بەتاڵە.', import_no_rows: 'هیچ ڕیزێکی پڕ لە فایلەکەدا نەدۆزرایەوە.', import_success: '{count} ڕیز بە سەرکەوتوویی زیاد کرا.', import_error: 'هێنانەناوەوەی فایل سەرکەوتوو نەبوو.',
                 search_placeholder: '🔍 گەڕان...', th_index:'#', th_company:'ناوی کۆمپانیا', th_owner:'خاوەنی داواکاری', th_date:'بەروار', th_ready:'ئامادە', th_count:'ژمارە', th_m2:'کۆی مەتر مربع', th_price_usd:'$ نرخ', th_price_total:'نرخی تەواو', th_glass:'شیشە', th_order_g:'داواکاری', th_color:'ڕەنگ', th_system:'سیستەم', th_glass_received:'وەرگرتنی شیشە', th_glass_design:'نەخشەی جام', th_transport:'ناردن', th_driver:'ناوی سائق',
                 glass_design_attached:'وێنەی نەخشە هەیە',
                 archive_title:'ئەڕشیڤی ساڵانە', archive_2026:'ساڵی 2026 (چالاک)', archive_close:'داخستن', context_delete:'سڕینەوەی ڕیزەکان', finalize_alert:'نوێکاریی تەواو کرا — پەڕەی مۆبایل دەگۆڕێت', month_label:'مانگ', print_title: 'سیستەمی سەرەکی - ٢٠٢٦'
             },
             ar: {
-                btn_pdf: 'حفظ PDF', btn_archive: 'الأرشيف السنوي', btn_add: 'إضافة صف', btn_back: 'العودة', btn_home: 'الرئيسية', btn_export: 'حفظ (Excel)', btn_driver: 'خاص بالسائق', btn_finalize: 'إنهاء',
+                btn_pdf: 'حفظ PDF', btn_archive: 'الأرشيف السنوي', btn_add: 'إضافة صف', btn_back: 'العودة', btn_home: 'الرئيسية', btn_export: 'حفظ (Excel)', btn_import: 'استيراد Excel', btn_driver: 'خاص بالسائق', btn_finalize: 'إنهاء',
+                import_empty: 'ملف Excel فارغ.', import_no_rows: 'لم يتم العثور على صفوف بيانات في الملف.', import_success: 'تمت إضافة {count} صف بنجاح.', import_error: 'فشل استيراد الملف.',
                 search_placeholder: '🔍 بحث...', th_index:'#', th_company:'اسم الشركة', th_owner:'صاحب الطلبية', th_date:'التاريخ', th_ready:'جاهز', th_count:'العدد', th_m2:'مجموع متر مربع', th_price_usd:'$ سعر', th_price_total:'السعر الكلي', th_glass:'جام', th_order_g:'طلب ج', th_color:'اللون', th_system:'النظام', th_glass_received:'استلام جام', th_glass_design:'تصميم الزجاج', th_transport:'النقل', th_driver:'اسم السائق',
                 glass_design_attached:'تصميم مرفق',
                 archive_title:'الأرشيف السنوي', archive_2026:'سنة 2026 (نشط)', archive_close:'إغلاق', context_delete:'حذف الصفوف', finalize_alert:'تم التحديث النهائي — سيتغير العرض على الجوال', month_label:'شهر', print_title: 'النظام الرئيسي - ٢٠٢٦'
             },
             en: {
-                btn_pdf: 'Save PDF', btn_archive: 'Yearly Archive', btn_add: 'Add Row', btn_back: 'Go Back', btn_home: 'Home', btn_export: 'Save (Excel)', btn_driver: 'Driver Only', btn_finalize: 'Finalize',
+                btn_pdf: 'Save PDF', btn_archive: 'Yearly Archive', btn_add: 'Add Row', btn_back: 'Go Back', btn_home: 'Home', btn_export: 'Save (Excel)', btn_import: 'Import Excel', btn_driver: 'Driver Only', btn_finalize: 'Finalize',
+                import_empty: 'The Excel file is empty.', import_no_rows: 'No data rows were found in the file.', import_success: 'Successfully added {count} rows.', import_error: 'The file could not be imported.',
                 search_placeholder: '🔍 Search...', th_index:'#', th_company:'Company Name', th_owner:'Order Owner', th_date:'Date', th_ready:'Ready', th_count:'Count', th_m2:'Total m²', th_price_usd:'$ Price', th_price_total:'Total Price', th_glass:'Glass', th_order_g:'Order G', th_color:'Color', th_system:'System', th_glass_received:'Glass Received', th_glass_design:'Glass Design', th_transport:'Transport', th_driver:'Driver Name',
                 glass_design_attached:'Design attached',
                 archive_title:'Yearly Archive', archive_2026:'Year 2026 (active)', archive_close:'Close', context_delete:'Delete rows', finalize_alert:'Final update applied — mobile view will change', month_label:'Month', print_title: 'Main System - 2026'

@@ -555,7 +555,16 @@
         function isSupabaseQuotaError(error) {
             const message = error && error.message ? error.message : String(error || '');
             return Number(error && error.status) === 402 ||
-                /exceed_egress_quota|402 payment required/i.test(message);
+                /exceed_egress_quota|spend.?cap|service for this project is restricted|402 payment required/i.test(message);
+        }
+
+        function setRemoteStateLocally(stateKey, stateValue) {
+            if (stateKey === STORAGE_KEY + '_finalized') {
+                const finalized = stateValue === true || stateValue === 1 || stateValue === '1';
+                localStorage.setItem(stateKey, finalized ? '1' : '0');
+                return;
+            }
+            localStorage.setItem(stateKey, JSON.stringify(stateValue));
         }
 
         function isDeepEqual(obj1, obj2) {
@@ -647,12 +656,22 @@
         }
 
         async function triggerManualSave() {
-            saveToLocal();
+            let localSaved = true;
+            try {
+                saveToLocal();
+            } catch (err) {
+                localSaved = false;
+                console.error('Local save failed:', err);
+            }
             if (pushDebounceTimer) {
                 clearTimeout(pushDebounceTimer);
                 pushDebounceTimer = null;
             }
             pendingRemoteStates.clear();
+            if (!localSaved) {
+                alert('سەیڤکردنی ناوخۆیی سەرکەوتوو نەبوو؛ داتای ئەم ئامێرە نەتوانرا پارێزرێت.');
+                return;
+            }
             if (supabaseClient) {
                 const allData = JSON.parse(localStorage.getItem(STORAGE_KEY));
                 const finalizedVal = localStorage.getItem(STORAGE_KEY + '_finalized');
@@ -767,7 +786,7 @@
                             isDifferent = true;
                         }
                         if (isDifferent) {
-                            localStorage.setItem(item.state_key, JSON.stringify(item.state_value));
+                            setRemoteStateLocally(item.state_key, item.state_value);
                             dataChanged = true;
                         }
                     });
@@ -820,7 +839,7 @@
                         if (payload.eventType === 'DELETE') {
                             localStorage.removeItem(item.state_key);
                         } else {
-                            localStorage.setItem(item.state_key, JSON.stringify(item.state_value));
+                            setRemoteStateLocally(item.state_key, item.state_value);
                         }
                         loadSavedData();
                         isSyncingFromRemote = false;

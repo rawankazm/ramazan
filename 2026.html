@@ -2,10 +2,12 @@
 <html lang="ku" dir="rtl">
 <head>
     <meta charset="UTF-8">
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Main_System - 2026</title>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <style>
         body { 
             font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
@@ -543,7 +545,7 @@
         // --- Supabase Realtime Sync Configuration ---
         const SUPABASE_URL = 'https://bchsayylzxzqevxydlet.supabase.co';
         const SUPABASE_ANON_KEY = 'sb_publishable_4X9F_Pw_gswGnO6OcDnuXw_qI_ETiYK';
-        const supabaseClient = window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+        const supabaseClient = null;
         const SYNC_SCOPE = 'client';
         const SYNC_ID = 'shared_ramazan_2026';
         let isSyncingFromRemote = false;
@@ -655,10 +657,13 @@
             });
         }
 
-        async function triggerManualSave() {
+        function triggerManualSave() {
             let localSaved = true;
             try {
                 saveToLocal(false, false);
+                if (localStorage.getItem(STORAGE_KEY) === null) {
+                    throw new Error('Local storage write was not confirmed');
+                }
             } catch (err) {
                 localSaved = false;
                 console.error('Local save failed:', err);
@@ -841,7 +846,7 @@
                 });
         }
 
-        function saveToLocal(isImmediate, allowCloudSync = true) {
+        function saveToLocal(isImmediate, allowCloudSync = false) {
             // Update last local change time to prevent remote pulls from overwriting active edits
             lastLocalChangeTime = Date.now();
             const allData = {};

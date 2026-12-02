@@ -217,11 +217,11 @@ table td:nth-child(9) {
   .active-table th:nth-child(13), .active-table td:nth-child(13) { display: none; }
 }
 
-@media (max-width: 800px) {
+@media (max-width: 1024px) {
   .active-table thead th:first-child,
   .active-table tbody .row-id {
-    position: sticky;
-    right: 0;
+    position: sticky !important;
+    right: 0 !important;
     min-width: 40px !important;
     width: 40px !important;
     max-width: 40px !important;

@@ -217,6 +217,20 @@ table td:nth-child(9) {
   .active-table th:nth-child(13), .active-table td:nth-child(13) { display: none; }
 }
 
+@media (max-width: 800px) {
+  .active-table thead th:first-child,
+  .active-table tbody .row-id {
+    position: sticky;
+    right: 0;
+    min-width: 40px !important;
+    width: 40px !important;
+    max-width: 40px !important;
+    box-sizing: border-box;
+  }
+  .active-table thead th:first-child { z-index: 12; }
+  .active-table tbody .row-id { z-index: 3; }
+}
+
 /* Print and PDF styling for a single-page landscape layout */
 .print-header {
   display: none;

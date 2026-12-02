@@ -115,7 +115,25 @@ body.force-mobile .search-box, body.is-mobile .search-box { display: block !impo
 @media (max-width: 800px) {
   .controls { flex-direction: column; align-items: stretch; gap: 10px; }
   .controls > div:first-child { display: flex; gap: 8px; flex-wrap: wrap; }
-  .month-tabs { padding: 8px; }
+  .month-tabs {
+    flex-wrap: wrap !important;
+    overflow-x: visible !important;
+    padding: 8px;
+  }
+  #tabs-container {
+    flex: 0 0 100%;
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .pdf-btn-nav, .archive-btn-nav {
+    flex: 1 1 calc(50% - 3px);
+    min-width: 0;
+    margin: 0;
+    white-space: normal;
+  }
   .month-btn { flex: 0 0 auto; }
   .search-box { order: 3; }
   .monthDisplay { font-size: 16px; }

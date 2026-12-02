@@ -212,6 +212,13 @@
             alert(isDriver ? "دۆخی سایەق چالاک بوو (نرخەکان شاردرانەوە)" : "دۆخی بەڕێوەبەر چالاک بوو");
         }
 
+        function updateFooterLabelColspan() {
+            const colspan = window.matchMedia('(max-width: 760px)').matches ? 4 : 5;
+            document.querySelectorAll('#tables-wrapper .footer-row td:first-child').forEach(cell => {
+                cell.colSpan = colspan;
+            });
+        }
+
         function initT1() {
             const tabs = document.getElementById('tabs-container');
             const wrap = document.getElementById('tables-wrapper');
@@ -261,6 +268,7 @@
                 const tbody = table.querySelector('.table-body');
                 for(let i=0; i<15; i++) { createEmptyRow(tbody, m); }
             }
+            updateFooterLabelColspan();
             setLanguage(localStorage.getItem(LANG_KEY) || 'ku');
             
             const initialMonthText = `مانگی ${currentMonth}`;
@@ -1433,6 +1441,7 @@ let remoteSyncBlockedByQuota = false;
         
         window.onload = initT1;
         window.addEventListener('resize', applyDriverEditModeBasedOnViewport);
+        window.addEventListener('resize', updateFooterLabelColspan);
         document.addEventListener('input', (e) => {
             if(e.target.tagName === 'INPUT') {
                 saveToLocal();

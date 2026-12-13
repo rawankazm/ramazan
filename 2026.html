@@ -145,17 +145,6 @@
         .toolbar-back-btn { background:#2786c7; }
         .toolbar-home-btn { background:#5661a8; }
         .toolbar-export-btn { background:#1769c2; }
-        .mobile-add-btn {
-            display: none;
-            position: fixed;
-            right: 18px;
-            bottom: 18px;
-            z-index: 9999;
-            min-width: 116px;
-            min-height: 48px;
-            border-radius: 24px;
-            box-shadow: 0 8px 20px rgba(22, 131, 74, .32);
-        }
 
         /* sync panel styles removed per revert request */
     </style>
@@ -173,9 +162,6 @@
 </head>
 <body onmouseup="stopSelecting()">
     <div id="sync-save-status" class="sync-save-status" role="status" aria-live="polite"></div>
-    <button type="button" class="add-btn mobile-add-btn" onclick="addNewRow()" aria-label="زیادکردنی ڕیزی نوێ">
-        ➕ <span data-i18n="btn_add">زیادکردنی ڕیز</span>
-    </button>
 
     <div id="table1-page" class="page">
         <!-- Print Header -->

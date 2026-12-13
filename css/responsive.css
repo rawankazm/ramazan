@@ -191,6 +191,9 @@ input[readonly] {
   font-family: 'Speda', 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
   overflow: visible;
   white-space: nowrap;
+  height: 40px !important;
+  line-height: 40px !important;
+  resize: none;
   letter-spacing: 0;
   word-spacing: 0;
   font-kerning: normal;

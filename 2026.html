@@ -225,7 +225,6 @@
     <script>
         let isSelecting = false;
         const STORAGE_KEY = 'ds_management_2026_permanent';
-        let lastLocalChangeTime = 0;
         let initialRemoteLoadComplete = false;
 
         function toggleDriverMode() {
@@ -791,13 +790,12 @@ let pendingRemotePullTimer = null;
 
         function schedulePendingRemotePull() {
             if (!pendingRemotePull || pendingRemotePullTimer) return;
-            const delay = Math.max(1000, 15000 - (Date.now() - lastLocalChangeTime));
             pendingRemotePullTimer = setTimeout(() => {
                 pendingRemotePullTimer = null;
                 if (pendingRemotePull && document.visibilityState === 'visible') {
                     pullAllStatesFromRemote();
                 }
-            }, delay);
+            }, 250);
         }
 
         let manualSaveInProgress = false;
@@ -941,7 +939,7 @@ let pendingRemotePullTimer = null;
                     }
                     console.error('Failed to push state:', err);
                 }
-            }, 2000);
+            }, 500);
         }
 
         // Function to pull all states from Supabase on load
@@ -955,12 +953,6 @@ let pendingRemotePullTimer = null;
                 pendingRemotePull = true;
                 return;
             }
-            if (Date.now() - lastLocalChangeTime < 15000) {
-                pendingRemotePull = true;
-                schedulePendingRemotePull();
-                return;
-            }
-
             isPullingFromRemote = true;
             try {
                 const { data, error } = await supabaseClient
@@ -1038,9 +1030,8 @@ let pendingRemotePullTimer = null;
                     const isEditing = document.activeElement && 
                                       document.activeElement.tagName === 'INPUT' && 
                                       document.activeElement.closest('table');
-                    if (isEditing || Date.now() - lastLocalChangeTime < 15000) {
+                    if (isEditing) {
                         pendingRemotePull = true;
-                        if (!isEditing) schedulePendingRemotePull();
                         return;
                     }
 
@@ -1088,6 +1079,7 @@ let pendingRemotePullTimer = null;
                 .subscribe((status, error) => {
                     if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
                         console.error('Supabase realtime subscription failed:', error || status);
+                        showSyncSaveStatus('پەیوەندی کڵاود بۆ نوێکارییە خێراکان کارا نییە؛ تکایە ئینتەرنێت بپشکنە.', 'error', 8000);
                     }
                 });
         }
@@ -1107,18 +1099,27 @@ let pendingRemotePullTimer = null;
                     onConflict: 'sync_scope,sync_id,state_key'
                 }).then(({error}) => {
                     if (error) {
-                        if (isSupabaseQuotaError(error)) remoteSyncBlockedByQuota = true;
+                        if (isSupabaseQuotaError(error)) {
+                            remoteSyncBlockedByQuota = true;
+                            showSyncSaveStatus('کۆتا داتا تەواو بوو؛ نوێکارییەکان لەم ئامێرەدا پارێزراون، بەڵام بۆ کڵاود ناچن.', 'error', 8000);
+                        } else {
+                            showSyncSaveStatus('ناردنی نوێکاری بۆ کڵاود سەرکەوتوو نەبوو: ' + (error.message || String(error)), 'error', 8000);
+                        }
                         console.error('Supabase immediate push error:', error.message);
                     }
                 }).catch(err => {
-                    if (isSupabaseQuotaError(err)) remoteSyncBlockedByQuota = true;
+                    if (isSupabaseQuotaError(err)) {
+                        remoteSyncBlockedByQuota = true;
+                        showSyncSaveStatus('کۆتا داتا تەواو بوو؛ نوێکارییەکان لەم ئامێرەدا پارێزراون، بەڵام بۆ کڵاود ناچن.', 'error', 8000);
+                    } else {
+                        showSyncSaveStatus('ناردنی نوێکاری بۆ کڵاود سەرکەوتوو نەبوو: ' + (err.message || String(err)), 'error', 8000);
+                    }
                     console.error('Failed to push state immediately:', err);
                 });
         }
 
         function saveToLocal(isImmediate) {
             // Update last local change time to prevent remote pulls from overwriting active edits
-            lastLocalChangeTime = Date.now();
             const allData = {};
             for (let m = 1; m <= 12; m++) {
                 const table = document.getElementById(`table-m-${m}`);

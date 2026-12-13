@@ -69,6 +69,9 @@ body.force-mobile .search-box, body.is-mobile .search-box { display: block !impo
 
 /* Hide only the price columns ($ سعر and سعر الكل) on mobile/iPad (<=1024px) */
 @media (max-width: 1024px) {
+  .mobile-add-btn {
+    display: inline-flex !important;
+  }
   .active-table th:nth-child(8), .active-table td:nth-child(8),
   .active-table th:nth-child(9), .active-table td:nth-child(9) {
     display: none !important;

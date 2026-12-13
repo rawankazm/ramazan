@@ -634,6 +634,8 @@ let remoteSyncBlockedByQuota = false;
             if (cell && cell.cellIndex === 3) return;
 
             const lang = document.documentElement.lang || 'ku';
+            input.setAttribute('wrap', 'off');
+            input.setAttribute('autocomplete', 'off');
             input.dir = lang === 'en' ? 'ltr' : 'rtl';
             input.lang = lang;
             input.style.direction = lang === 'en' ? 'ltr' : 'rtl';
@@ -676,7 +678,7 @@ let remoteSyncBlockedByQuota = false;
                 });
 
                 const minWidth = columnIndex === 1 || columnIndex === 2 ? 160 : 120;
-                const finalWidth = Math.max(minWidth, Math.min(widest, 600));
+                const finalWidth = Math.max(minWidth, Math.min(widest, 1200));
                 const columnSelector = `th:nth-child(${columnIndex + 1}), td:nth-child(${columnIndex + 1})`;
                 table.querySelectorAll(columnSelector).forEach(columnCell => {
                     columnCell.style.width = `${finalWidth}px`;
@@ -685,7 +687,13 @@ let remoteSyncBlockedByQuota = false;
 
                 cells.forEach(cell => {
                     const input = cell.querySelector('input[type="text"], input:not([type])');
-                    if (input) input.style.width = `${finalWidth}px`;
+                    if (input) {
+                        input.style.width = `${finalWidth}px`;
+                        input.style.height = '40px';
+                        input.style.lineHeight = '40px';
+                        input.style.whiteSpace = 'nowrap';
+                        input.style.overflow = 'visible';
+                    }
                 });
             });
         }

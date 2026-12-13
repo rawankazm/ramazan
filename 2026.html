@@ -645,8 +645,13 @@ let remoteSyncBlockedByQuota = false;
             document.body.removeChild(tempSpan);
 
             const minWidth = (cell && (cell.cellIndex === 1 || cell.cellIndex === 2)) ? 160 : 100;
-            const finalWidth = Math.max(width + 24, minWidth);
+            const finalWidth = cell && cell.cellIndex === 9
+                ? Math.max(width + 30, 220)
+                : Math.max(width + 24, minWidth);
             input.style.width = finalWidth + 'px';
+            if (cell && cell.cellIndex === 9) {
+                input.setAttribute('dir', 'auto');
+            }
         }
 
         function adjustAllInputsWidth() {

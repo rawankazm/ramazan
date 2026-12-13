@@ -186,32 +186,8 @@ input[readonly] {
   box-sizing: border-box;
   text-align: center !important;
   text-align-last: center !important;
-  width: 100% !important;
-  max-width: 100% !important;
-  min-width: 0 !important;
   unicode-bidi: plaintext;
   overflow: hidden;
-}
-
-/* Text columns expand with the table instead of letting an input spill sideways. */
-table.active-table {
-  table-layout: auto;
-}
-table.active-table th:nth-child(2),
-table.active-table td:nth-child(2),
-table.active-table th:nth-child(3),
-table.active-table td:nth-child(3),
-table.active-table th:nth-child(10),
-table.active-table td:nth-child(10),
-table.active-table th:nth-child(12),
-table.active-table td:nth-child(12),
-table.active-table th:nth-child(13),
-table.active-table td:nth-child(13),
-table.active-table th:nth-child(14),
-table.active-table td:nth-child(14),
-table.active-table th:nth-child(17),
-table.active-table td:nth-child(17) {
-  min-width: 140px;
 }
 
 html[lang="ku"] .active-table td:not(:nth-child(4)) input[type="text"],

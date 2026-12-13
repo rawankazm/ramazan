@@ -434,7 +434,7 @@
                     tr.querySelector('.glass-design-data').value = data.glass_design;
                     refreshGlassDesignPreview(tr);
                 }
-                renumber(tbody);
+                document.querySelectorAll('.table-body').forEach(tbody => renumber(tbody));
                 
                 localStorage.removeItem('2026_data'); 
                 saveToLocal(true); // Save immediately and push to Supabase synchronously
@@ -622,18 +622,6 @@ let remoteSyncBlockedByQuota = false;
                     if (inputs[0] && inputs[1] && inputs[2]) {
                         if (isEmptyString(inputs[0].value) && isEmptyString(inputs[1].value)) {
                             inputs[2].value = getDefaultDateString(m);
-                        } else {
-                            const dateVal = inputs[2].value.trim();
-                            const parts = dateVal.split('/');
-                            if (parts.length === 3) {
-                                const day = parts[0];
-                                const month = parts[1];
-                                const year = parts[2];
-                                const targetMonthStr = String(m).padStart(2, '0');
-                                if (month !== targetMonthStr) {
-                                    inputs[2].value = `${day}/${targetMonthStr}/${year}`;
-                                }
-                            }
                         }
                     }
                 });
@@ -667,6 +655,76 @@ let remoteSyncBlockedByQuota = false;
             });
         }
 
+        function backupLocalStateBeforeRemoteOverwrite(stateKey, remoteValue) {
+            if (stateKey !== STORAGE_KEY) return;
+            const localValue = localStorage.getItem(stateKey);
+            if (!localValue) return;
+            try {
+                if (isDeepEqual(JSON.parse(localValue), remoteValue)) return;
+            } catch (error) {
+                // An invalid local value is still preserved below.
+            }
+            const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+            localStorage.setItem(STORAGE_KEY + '_backup_' + stamp, localValue);
+            localStorage.setItem(STORAGE_KEY + '_backup_latest', localValue);
+
+            const backupKeys = Object.keys(localStorage)
+                .filter(key => key.startsWith(STORAGE_KEY + '_backup_') && key !== STORAGE_KEY + '_backup_latest')
+                .sort();
+            while (backupKeys.length > 20) {
+                localStorage.removeItem(backupKeys.shift());
+            }
+        }
+
+        function mergeMonthRows(localRows, remoteRows) {
+            const local = Array.isArray(localRows) ? localRows : [];
+            const remote = Array.isArray(remoteRows) ? remoteRows : [];
+            const result = [];
+            const usedLocalIndexes = new Set();
+
+            const rowSignature = row => {
+                if (!Array.isArray(row)) return '';
+                const company = String(row[0] || '').trim().toLowerCase();
+                const owner = String(row[1] || '').trim().toLowerCase();
+                const date = String(row[2] || '').trim();
+                return company || owner ? `${company}|${owner}|${date}` : '';
+            };
+
+            remote.forEach(remoteRow => {
+                const remoteSignature = rowSignature(remoteRow);
+                let localIndex = -1;
+                if (remoteSignature) {
+                    localIndex = local.findIndex((row, index) =>
+                        !usedLocalIndexes.has(index) && rowSignature(row) === remoteSignature
+                    );
+                }
+                if (localIndex >= 0) {
+                    const merged = remoteRow.slice();
+                    local[localIndex].forEach((value, index) => {
+                        if (value !== '' && value !== null && value !== undefined) merged[index] = value;
+                    });
+                    result.push(merged);
+                    usedLocalIndexes.add(localIndex);
+                } else {
+                    result.push(remoteRow.slice());
+                }
+            });
+
+            local.forEach((row, index) => {
+                if (!usedLocalIndexes.has(index) && rowSignature(row)) result.push(row.slice());
+            });
+            return result;
+        }
+
+        function mergeTableState(localState, remoteState) {
+            if (!localState || typeof localState !== 'object') return remoteState;
+            if (!remoteState || typeof remoteState !== 'object') return localState;
+            const merged = {};
+            for (let month = 1; month <= 12; month++) {
+                merged[month] = mergeMonthRows(localState[month], remoteState[month]);
+            }
+            return merged;
+        }
         async function triggerManualSave() {
             saveToLocal();
             if (pushDebounceTimer) {
@@ -788,7 +846,16 @@ let remoteSyncBlockedByQuota = false;
                             isDifferent = true;
                         }
                         if (isDifferent) {
-                            localStorage.setItem(item.state_key, JSON.stringify(item.state_value));
+                            if (item.state_key === STORAGE_KEY) {
+                                const localState = localObj;
+                                const mergedState = mergeTableState(localState, item.state_value);
+                                backupLocalStateBeforeRemoteOverwrite(item.state_key, item.state_value);
+                                localStorage.setItem(item.state_key, JSON.stringify(mergedState));
+                                pushStatesToRemoteImmediate([{ key: STORAGE_KEY, value: mergedState }]);
+                            } else {
+                                backupLocalStateBeforeRemoteOverwrite(item.state_key, item.state_value);
+                                localStorage.setItem(item.state_key, JSON.stringify(item.state_value));
+                            }
                             dataChanged = true;
                         }
                     });
@@ -839,9 +906,22 @@ let remoteSyncBlockedByQuota = false;
 
                         isSyncingFromRemote = true;
                         if (payload.eventType === 'DELETE') {
+                            backupLocalStateBeforeRemoteOverwrite(item.state_key, null);
                             localStorage.removeItem(item.state_key);
                         } else {
-                            localStorage.setItem(item.state_key, JSON.stringify(item.state_value));
+                            if (item.state_key === STORAGE_KEY) {
+                                let localState = null;
+                                try {
+                                    localState = localVal ? JSON.parse(localVal) : null;
+                                } catch (error) {}
+                                const mergedState = mergeTableState(localState, item.state_value);
+                                backupLocalStateBeforeRemoteOverwrite(item.state_key, item.state_value);
+                                localStorage.setItem(item.state_key, JSON.stringify(mergedState));
+                                pushStatesToRemoteImmediate([{ key: STORAGE_KEY, value: mergedState }]);
+                            } else {
+                                backupLocalStateBeforeRemoteOverwrite(item.state_key, item.state_value);
+                                localStorage.setItem(item.state_key, JSON.stringify(item.state_value));
+                            }
                         }
                         loadSavedData();
                         isSyncingFromRemote = false;
@@ -899,6 +979,7 @@ let remoteSyncBlockedByQuota = false;
                 });
                 allData[m] = monthData;
             }
+            backupLocalStateBeforeRemoteOverwrite(STORAGE_KEY, allData);
             localStorage.setItem(STORAGE_KEY, JSON.stringify(allData));
             const finalizedVal = document.body.classList.contains('finalized') ? '1' : '0';
             localStorage.setItem(STORAGE_KEY + '_finalized', finalizedVal);
@@ -980,8 +1061,9 @@ let remoteSyncBlockedByQuota = false;
                         allData[m].forEach((rowData, trIndex) => {
                             createEmptyRow(tbody, m);
                             const lastRow = tbody.lastElementChild;
+                            // Saved rows normally contain 17 values. Do not remove or
+                            // shift values: that corrupts the transport/driver columns.
                             if (rowData.length === 15) rowData.splice(13, 0, '');
-                            else if (rowData.length === 17) rowData.splice(14, 1);
                             const inputs = Array.from(lastRow.querySelectorAll('input')).filter(input => input.type !== 'file');
                             rowData.forEach((val, idx) => {
                                 if (inputs[idx]) {
@@ -1253,6 +1335,21 @@ let remoteSyncBlockedByQuota = false;
             return text;
         }
 
+        function getImportMonth(dateText) {
+            if (!dateText) return null;
+            const parts = String(dateText).trim().split('/');
+            if (parts.length === 3) {
+                const month = Number.parseInt(parts[1], 10);
+                return month >= 1 && month <= 12 ? month : null;
+            }
+            const isoMatch = String(dateText).trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+            if (isoMatch) {
+                const month = Number.parseInt(isoMatch[2], 10);
+                return month >= 1 && month <= 12 ? month : null;
+            }
+            return null;
+        }
+
         function normalizeImportHeader(value) {
             return String(value == null ? '' : value).trim().toLowerCase().replace(/[\s_\-.$()#:/\\]/g, '');
         }
@@ -1347,8 +1444,7 @@ let remoteSyncBlockedByQuota = false;
                     : rows.some(row => row.length >= 17);
                 const startIndex = hasHeader ? 1 : 0;
                 const offset = hasIndexColumn ? 1 : 0;
-                const tbody = document.querySelector('.active-table .table-body');
-                if (!tbody) throw new Error('No active month table is available.');
+                const defaultMonth = activeMonthGlobal || new Date().getMonth() + 1;
 
                 let importedCount = 0;
                 for (let rowIndex = startIndex; rowIndex < rows.length; rowIndex++) {
@@ -1357,14 +1453,18 @@ let remoteSyncBlockedByQuota = false;
                         ? (hasHeader ? -1 : offset + targetIndex)
                         : columnMap[targetIndex];
                     if (isImportFooterRow(rowData) || isEmptyImportDataRow(rowData, offset, columnMap, hasHeader)) continue;
+                    const importDate = parseExcelDate(rowData[sourceIndex(2)]) || getDefaultDateString(defaultMonth);
+                    const importMonth = getImportMonth(importDate) || defaultMonth;
+                    const tbody = document.querySelector(`#table-m-${importMonth} .table-body`);
+                    if (!tbody) continue;
                     const targetRow = Array.from(tbody.rows).find(isBlankImportTarget);
-                    if (!targetRow) createEmptyRow(tbody, activeMonthGlobal);
+                    if (!targetRow) createEmptyRow(tbody, importMonth);
                     const row = targetRow || tbody.lastElementChild;
                     const inputs = Array.from(row.querySelectorAll('input'));
                     const values = {
                         0: rowData[sourceIndex(0)] || '',
                         1: rowData[sourceIndex(1)] || '',
-                        2: parseExcelDate(rowData[sourceIndex(2)]) || getDefaultDateString(activeMonthGlobal),
+                        2: importDate,
                         4: rowData[sourceIndex(4)] || '',
                         5: rowData[sourceIndex(5)] || '',
                         6: rowData[sourceIndex(6)] || '',
@@ -1442,6 +1542,13 @@ let remoteSyncBlockedByQuota = false;
         window.onload = initT1;
         window.addEventListener('resize', applyDriverEditModeBasedOnViewport);
         window.addEventListener('resize', updateFooterLabelColspan);
+        window.addEventListener('beforeunload', () => {
+            try {
+                saveToLocal();
+            } catch (error) {
+                console.error('Final local save failed:', error);
+            }
+        });
         document.addEventListener('input', (e) => {
             if(e.target.tagName === 'INPUT') {
                 saveToLocal();

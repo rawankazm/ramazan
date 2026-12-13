@@ -93,6 +93,27 @@
             white-space: nowrap;
         }
         .add-btn { background:#28a745; color:white; border:none; padding:12px 25px; border-radius:8px; cursor:pointer; font-weight:bold; transition: 0.3s; }
+        .sync-save-status {
+            position: fixed;
+            left: 50%;
+            bottom: 24px;
+            z-index: 10000;
+            transform: translate(-50%, 20px);
+            max-width: calc(100vw - 32px);
+            padding: 11px 18px;
+            border-radius: 10px;
+            background: #16834a;
+            color: #fff;
+            box-shadow: 0 8px 24px rgba(0,0,0,.22);
+            font-weight: bold;
+            text-align: center;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity .18s ease, transform .18s ease;
+        }
+        .sync-save-status.visible { opacity: 1; transform: translate(-50%, 0); }
+        .sync-save-status.error { background: #c62828; }
+        .sync-save-status.busy { background: #1565c0; }
         .main-actions { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
         .main-actions .toolbar-btn,
         .search-area .mobile-save-btn {
@@ -140,6 +161,7 @@
     </style>
 </head>
 <body onmouseup="stopSelecting()">
+    <div id="sync-save-status" class="sync-save-status" role="status" aria-live="polite"></div>
 
     <div id="table1-page" class="page">
         <!-- Print Header -->
@@ -169,11 +191,11 @@
                 <button class="add-btn toolbar-btn toolbar-export-btn" onclick="exportToExcel()">💾 <span data-i18n="btn_export">سەیڤکردن (Excel)</span></button>
                 <input type="file" id="excelImportFile" accept=".xlsx,.xls,.csv" hidden onchange="importFromExcel(this)">
                 <button class="add-btn toolbar-btn toolbar-export-btn" onclick="document.getElementById('excelImportFile').click()">📥 <span data-i18n="btn_import">دانانی Excel</span></button>
-                <button class="add-btn toolbar-btn toolbar-save-btn sync-save-btn" onclick="triggerManualSave()">💾 <span data-i18n="btn_save">سەیڤکردن (مۆبایل و ئایپاد)</span></button>
+                <button type="button" class="add-btn toolbar-btn toolbar-save-btn sync-save-btn" onclick="triggerManualSave()">💾 <span data-i18n="btn_save">سەیڤکردن (مۆبایل و ئایپاد)</span></button>
             </div>
 
             <div class="search-area" style="display: flex; gap: 10px; align-items: center;">
-                <button class="add-btn toolbar-btn mobile-save-btn" style="margin: 0;" onclick="triggerManualSave()">💾 <span data-i18n="btn_save">سەیڤکردن</span></button>
+                <button type="button" class="add-btn toolbar-btn mobile-save-btn" style="margin: 0;" onclick="triggerManualSave()">💾 <span data-i18n="btn_save">سەیڤکردن</span></button>
                 <div class="search-box" style="margin: 0;">
                     <input type="text" id="searchInput" onkeyup="filterTable()" placeholder="🔍 " data-i18n-placeholder="search_placeholder">
                 </div>
@@ -730,55 +752,103 @@ let remoteSyncBlockedByQuota = false;
             }
             return merged;
         }
+        let manualSaveInProgress = false;
+        let syncStatusTimer = null;
+
+        function showSyncSaveStatus(message, type = 'success', duration = 3500) {
+            const status = document.getElementById('sync-save-status');
+            if (!status) return;
+            if (syncStatusTimer) clearTimeout(syncStatusTimer);
+            status.textContent = message;
+            status.className = `sync-save-status visible ${type === 'success' ? '' : type}`.trim();
+            syncStatusTimer = setTimeout(() => {
+                status.className = 'sync-save-status';
+            }, duration);
+        }
+
         async function triggerManualSave() {
-            saveToLocal();
+            if (manualSaveInProgress) return;
+            manualSaveInProgress = true;
+
+            document.querySelectorAll('.sync-save-btn, .mobile-save-btn').forEach(button => {
+                button.disabled = true;
+                button.style.opacity = '0.72';
+            });
+
+            try {
+                saveToLocal();
+            } catch (err) {
+                console.error('Local save failed:', err);
+                showSyncSaveStatus('سەیڤکردنی ناوخۆیی سەرکەوتوو نەبوو!', 'error', 6000);
+                manualSaveInProgress = false;
+                document.querySelectorAll('.sync-save-btn, .mobile-save-btn').forEach(button => {
+                    button.disabled = false;
+                    button.style.opacity = '';
+                });
+                return;
+            }
+
             if (pushDebounceTimer) {
                 clearTimeout(pushDebounceTimer);
                 pushDebounceTimer = null;
             }
             pendingRemoteStates.clear();
-            if (supabaseClient) {
-                const allData = JSON.parse(localStorage.getItem(STORAGE_KEY));
-                const finalizedVal = localStorage.getItem(STORAGE_KEY + '_finalized');
-                try {
-                    const { error } = await supabaseClient
-                        .from('project_state')
-                        .upsert([
-                            {
-                                sync_scope: SYNC_SCOPE,
-                                sync_id: SYNC_ID,
-                                state_key: STORAGE_KEY,
-                                state_value: allData,
-                                updated_at: new Date().toISOString()
-                            },
-                            {
-                                sync_scope: SYNC_SCOPE,
-                                sync_id: SYNC_ID,
-                                state_key: STORAGE_KEY + '_finalized',
-                                state_value: finalizedVal,
-                                updated_at: new Date().toISOString()
-                            }
-                        ], { onConflict: 'sync_scope,sync_id,state_key' });
-                    if (error) throw error;
-                    const currentLang = localStorage.getItem('app_lang') || 'ku';
-                    if (currentLang === 'ku') {
-                        alert('سەیڤکردن و هاوسەنگکردنی مۆبایل و ئایپاد سەرکەوتوو بوو!');
-                    } else if (currentLang === 'ar') {
-                        alert('تم الحفظ والمزامنة مع الجوال والآيباد بنجاح!');
-                    } else {
-                        alert('Successfully saved and synced with mobile and iPad!');
-                    }
-                } catch (err) {
-                    console.error('Manual save failed:', err);
-                    if (isSupabaseQuotaError(err)) {
-                        remoteSyncBlockedByQuota = true;
-                        alert('خزمەتگوزاری Supabase بەهۆی تێپەڕینی کۆتای دەرچوونی داتا وەستاوە. گۆڕانکارییەکان تەنها لەم ئامێرەدا پارێزراون و بۆ مۆبایل ناچن تا خاوەنی پڕۆژە کۆتا چارەسەر بکات (پلانی بەرزتر یان لابردنی spend cap).');
-                    } else {
-                        alert('سەیڤکردنی داتا لە کڵاود سەرکەوتوو نەبوو؛ گۆڕانکارییەکان تەنها لەم ئامێرەدا پارێزراون.\n\nهۆکار: ' + (err.message || String(err)));
-                    }
+            showSyncSaveStatus('لە سەیڤکردن و هاوسەنگکردندایە...', 'busy', 12000);
+
+            if (!supabaseClient) {
+                showSyncSaveStatus('سەیڤکرا لەسەر ئەم ئامێرە؛ کڵاود بەردەست نییە.', 'error', 6000);
+                manualSaveInProgress = false;
+                document.querySelectorAll('.sync-save-btn, .mobile-save-btn').forEach(button => {
+                    button.disabled = false;
+                    button.style.opacity = '';
+                });
+                return;
+            }
+
+            const allData = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+            const finalizedVal = localStorage.getItem(STORAGE_KEY + '_finalized');
+            const timeoutPromise = new Promise((_, reject) => {
+                setTimeout(() => reject(new Error('Supabase request timed out')), 15000);
+            });
+
+            try {
+                const savePromise = supabaseClient
+                    .from('project_state')
+                    .upsert([
+                        {
+                            sync_scope: SYNC_SCOPE,
+                            sync_id: SYNC_ID,
+                            state_key: STORAGE_KEY,
+                            state_value: allData,
+                            updated_at: new Date().toISOString()
+                        },
+                        {
+                            sync_scope: SYNC_SCOPE,
+                            sync_id: SYNC_ID,
+                            state_key: STORAGE_KEY + '_finalized',
+                            state_value: finalizedVal,
+                            updated_at: new Date().toISOString()
+                        }
+                    ], { onConflict: 'sync_scope,sync_id,state_key' });
+
+                const { error } = await Promise.race([savePromise, timeoutPromise]);
+                if (error) throw error;
+
+                showSyncSaveStatus('سەیڤکردن و هاوسەنگکردنی مۆبایل و ئایپاد سەرکەوتوو بوو!', 'success');
+            } catch (err) {
+                console.error('Manual save failed:', err);
+                if (isSupabaseQuotaError(err)) {
+                    remoteSyncBlockedByQuota = true;
+                    showSyncSaveStatus('کۆتا داتا تەواو بوو؛ پەیوەندی کڵاود وەستێنرا.', 'error', 8000);
+                } else {
+                    showSyncSaveStatus('سەیڤکرا لەناوخۆ؛ کڵاود سەرکەوتوو نەبوو: ' + (err.message || String(err)), 'error', 8000);
                 }
-            } else {
-                alert('Supabase بەردەست نییە؛ گۆڕانکارییەکان تەنها لەم ئامێرەدا پارێزراون و لەگەڵ مۆبایل هاوسەنگ ناکرێن.');
+            } finally {
+                manualSaveInProgress = false;
+                document.querySelectorAll('.sync-save-btn, .mobile-save-btn').forEach(button => {
+                    button.disabled = false;
+                    button.style.opacity = '';
+                });
             }
         }
 
@@ -852,7 +922,10 @@ let remoteSyncBlockedByQuota = false;
                         }
                         if (isDifferent) {
                             if (item.state_key === STORAGE_KEY) {
-                                const localState = localObj;
+                                let localState = null;
+                                try {
+                                    localState = localVal ? JSON.parse(localVal) : null;
+                                } catch (error) {}
                                 const mergedState = mergeTableState(localState, item.state_value);
                                 backupLocalStateBeforeRemoteOverwrite(item.state_key, item.state_value);
                                 localStorage.setItem(item.state_key, JSON.stringify(mergedState));

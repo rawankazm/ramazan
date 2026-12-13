@@ -241,6 +241,7 @@
         }
 
         function initT1() {
+            cleanupHistoricalStateBackups();
             const tabs = document.getElementById('tabs-container');
             const wrap = document.getElementById('tables-wrapper');
             const currentMonth = new Date().getMonth() + 1;
@@ -698,28 +699,22 @@ let replacingRealtimeChannel = false;
             } catch (error) {
                 // An invalid local value is still preserved below.
             }
-            const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+            cleanupHistoricalStateBackups();
             const latestBackupKey = STORAGE_KEY + '_backup_latest';
-            const backupKeys = Object.keys(localStorage)
-                .filter(key => key.startsWith(STORAGE_KEY + '_backup_') && key !== latestBackupKey)
-                .sort();
-            while (backupKeys.length > 4) {
-                localStorage.removeItem(backupKeys.shift());
+            try {
+                localStorage.setItem(latestBackupKey, localValue);
+            } catch (error) {
+                if (!isLocalStorageQuotaError(error)) throw error;
+                localStorage.removeItem(latestBackupKey);
+                localStorage.setItem(latestBackupKey, localValue);
             }
+        }
 
-            try {
-                localStorage.setItem(latestBackupKey, localValue);
-            } catch (error) {
-                if (!isLocalStorageQuotaError(error)) throw error;
-                backupKeys.forEach(key => localStorage.removeItem(key));
-                localStorage.setItem(latestBackupKey, localValue);
-            }
-            try {
-                localStorage.setItem(STORAGE_KEY + '_backup_' + stamp, localValue);
-            } catch (error) {
-                if (!isLocalStorageQuotaError(error)) throw error;
-                console.warn('Historical state backup skipped because local storage is full.');
-            }
+        function cleanupHistoricalStateBackups() {
+            const latestBackupKey = STORAGE_KEY + '_backup_latest';
+            Object.keys(localStorage)
+                .filter(key => key.startsWith(STORAGE_KEY + '_backup_') && key !== latestBackupKey)
+                .forEach(key => localStorage.removeItem(key));
         }
 
         function isLocalStorageQuotaError(error) {
@@ -738,7 +733,7 @@ let replacingRealtimeChannel = false;
                 if (!isLocalStorageQuotaError(error)) throw error;
 
                 Object.keys(localStorage)
-                    .filter(key => key.startsWith(STORAGE_KEY + '_backup_') && key !== STORAGE_KEY + '_backup_latest')
+                    .filter(key => key.startsWith(STORAGE_KEY + '_backup_'))
                     .forEach(key => localStorage.removeItem(key));
                 localStorage.setItem(STORAGE_KEY, serialized);
             }

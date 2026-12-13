@@ -188,6 +188,11 @@ input[readonly] {
   text-align-last: center !important;
   unicode-bidi: plaintext;
   overflow: hidden;
+  white-space: nowrap;
+  letter-spacing: 0;
+  word-spacing: 0;
+  font-kerning: normal;
+  font-feature-settings: "liga" 1, "calt" 1;
 }
 
 html[lang="ku"] .active-table td:not(:nth-child(4)) input[type="text"],

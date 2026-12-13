@@ -698,8 +698,27 @@ let remoteSyncBlockedByQuota = false;
             const backupKeys = Object.keys(localStorage)
                 .filter(key => key.startsWith(STORAGE_KEY + '_backup_') && key !== STORAGE_KEY + '_backup_latest')
                 .sort();
-            while (backupKeys.length > 20) {
+            while (backupKeys.length > 5) {
                 localStorage.removeItem(backupKeys.shift());
+            }
+        }
+
+        function persistTableStateLocally(value) {
+            const serialized = JSON.stringify(value);
+            try {
+                localStorage.setItem(STORAGE_KEY, serialized);
+            } catch (error) {
+                const isQuotaError = error && (
+                    error.name === 'QuotaExceededError' ||
+                    error.code === 22 ||
+                    error.code === 1014
+                );
+                if (!isQuotaError) throw error;
+
+                Object.keys(localStorage)
+                    .filter(key => key.startsWith(STORAGE_KEY + '_backup_') && key !== STORAGE_KEY + '_backup_latest')
+                    .forEach(key => localStorage.removeItem(key));
+                localStorage.setItem(STORAGE_KEY, serialized);
             }
         }
 
@@ -876,11 +895,21 @@ let remoteSyncBlockedByQuota = false;
                             onConflict: 'sync_scope,sync_id,state_key'
                         });
                     if (error) {
-                        if (isSupabaseQuotaError(error)) remoteSyncBlockedByQuota = true;
+                        if (isSupabaseQuotaError(error)) {
+                            remoteSyncBlockedByQuota = true;
+                            showSyncSaveStatus('کۆتا داتا تەواو بوو؛ زانیارییەکان لەم ئامێرەدا پارێزراون، بەڵام بۆ کڵاود ناچن.', 'error', 8000);
+                        } else {
+                            showSyncSaveStatus('زانیارییەکان لەم ئامێرەدا پارێزراون، بەڵام هاوسەنگکردنی کڵاود سەرکەوتوو نەبوو.', 'error', 8000);
+                        }
                         console.error('Supabase push error:', error.message);
                     }
                 } catch (err) {
-                    if (isSupabaseQuotaError(err)) remoteSyncBlockedByQuota = true;
+                    if (isSupabaseQuotaError(err)) {
+                        remoteSyncBlockedByQuota = true;
+                        showSyncSaveStatus('کۆتا داتا تەواو بوو؛ زانیارییەکان لەم ئامێرەدا پارێزراون، بەڵام بۆ کڵاود ناچن.', 'error', 8000);
+                    } else {
+                        showSyncSaveStatus('زانیارییەکان لەم ئامێرەدا پارێزراون، بەڵام هاوسەنگکردنی کڵاود سەرکەوتوو نەبوو.', 'error', 8000);
+                    }
                     console.error('Failed to push state:', err);
                 }
             }, 2000);
@@ -1057,8 +1086,7 @@ let remoteSyncBlockedByQuota = false;
                 });
                 allData[m] = monthData;
             }
-            backupLocalStateBeforeRemoteOverwrite(STORAGE_KEY, allData);
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(allData));
+            persistTableStateLocally(allData);
             const finalizedVal = document.body.classList.contains('finalized') ? '1' : '0';
             localStorage.setItem(STORAGE_KEY + '_finalized', finalizedVal);
 
@@ -1633,9 +1661,26 @@ let remoteSyncBlockedByQuota = false;
             }
         });
         document.addEventListener('input', (e) => {
-            if(e.target.tagName === 'INPUT') {
-                saveToLocal();
-                adjustInputWidth(e.target);
+            if (e.target.tagName === 'INPUT' && e.target.closest('.table-body') &&
+                e.target.type !== 'checkbox' && e.target.type !== 'radio') {
+                try {
+                    saveToLocal();
+                    adjustInputWidth(e.target);
+                } catch (error) {
+                    console.error('Automatic local save failed:', error);
+                    showSyncSaveStatus('سەیڤکردنی ناوخۆیی سەرکەوتوو نەبوو؛ تکایە شوێنی بەتاڵ بکەرەوە.', 'error', 6000);
+                }
+            }
+        });
+        document.addEventListener('change', (e) => {
+            if (e.target.tagName === 'INPUT' && e.target.closest('.table-body') &&
+                (e.target.type === 'checkbox' || e.target.type === 'radio')) {
+                try {
+                    saveToLocal();
+                } catch (error) {
+                    console.error('Automatic local save failed:', error);
+                    showSyncSaveStatus('سەیڤکردنی ناوخۆیی سەرکەوتوو نەبوو؛ تکایە شوێنی بەتاڵ بکەرەوە.', 'error', 6000);
+                }
             }
         });
 

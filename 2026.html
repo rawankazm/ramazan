@@ -633,19 +633,12 @@ let remoteSyncBlockedByQuota = false;
             const cell = input.closest('td');
             if (cell && cell.cellIndex === 3) return;
 
-            const text = input.value || input.placeholder || '';
-            const canvas = adjustInputWidth.canvas || (adjustInputWidth.canvas = document.createElement('canvas'));
-            const context = canvas.getContext('2d');
-            context.font = window.getComputedStyle(input).font;
-            const textWidth = context.measureText(text).width;
-
-            const isCompanyOrOwner = cell && (cell.cellIndex === 1 || cell.cellIndex === 2);
-            const minWidth = isCompanyOrOwner ? 160 : 100;
-            const finalWidth = Math.min(Math.max(textWidth + 24, minWidth), 500);
-
-            input.style.width = `${Math.ceil(finalWidth)}px`;
-            input.style.maxWidth = 'none';
+            input.style.width = '100%';
+            input.style.maxWidth = '100%';
+            input.style.minWidth = '0';
             input.style.boxSizing = 'border-box';
+            input.style.textAlign = 'center';
+            input.style.unicodeBidi = 'plaintext';
         }
 
         function adjustAllInputsWidth() {

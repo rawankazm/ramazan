@@ -181,6 +181,22 @@ input[readonly] {
 .table-container { overflow-x: auto; }
 .table-container table { min-width: 1400px; }
 
+/* Keep every text input confined to its own table cell (fixes RTL overflow). */
+.active-table td input {
+  width: 100% !important;
+  max-width: 100% !important;
+  box-sizing: border-box;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html[lang="ku"] .active-table td:not(:nth-child(4)) input[type="text"],
+html[lang="ar"] .active-table td:not(:nth-child(4)) input[type="text"] {
+  direction: rtl;
+  text-align: right;
+  padding-inline: 6px;
+}
+
 /* Center and pad the footer row values to prevent overlap and text squeeze */
 .footer-row td {
   padding: 10px 15px !important;

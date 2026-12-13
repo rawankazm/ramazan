@@ -595,6 +595,12 @@ let isPullingFromRemote = false;
 let remoteSyncBlockedByQuota = false;
 let pendingRemotePull = false;
 let pendingRemotePullTimer = null;
+let remoteSyncChannel = null;
+let realtimeRetryTimer = null;
+let realtimeRetryDelay = 2000;
+let realtimeConnected = false;
+let realtimeFailureNotified = false;
+let replacingRealtimeChannel = false;
 
         function isSupabaseQuotaError(error) {
             const message = error && error.message ? error.message : String(error || '');
@@ -788,7 +794,7 @@ let pendingRemotePullTimer = null;
             return merged;
         }
 
-        function schedulePendingRemotePull() {
+        function schedulePendingRemotePull(delay = 250) {
             if (!pendingRemotePull || pendingRemotePullTimer) return;
             pendingRemotePullTimer = setTimeout(() => {
                 pendingRemotePullTimer = null;
@@ -883,8 +889,12 @@ let pendingRemotePullTimer = null;
                 showSyncSaveStatus('سەیڤکردن و هاوسەنگکردنی مۆبایل و ئایپاد سەرکەوتوو بوو!', 'success');
             } catch (err) {
                 console.error('Manual save failed:', err);
+                if (isSupabaseQuotaError(err)) remoteSyncBlockedByQuota = true;
+                restorePendingRemoteStates([
+                    { state_key: STORAGE_KEY, state_value: allData },
+                    { state_key: STORAGE_KEY + '_finalized', state_value: finalizedVal }
+                ]);
                 if (isSupabaseQuotaError(err)) {
-                    remoteSyncBlockedByQuota = true;
                     showSyncSaveStatus('کۆتا داتا تەواو بوو؛ پەیوەندی کڵاود وەستێنرا.', 'error', 8000);
                 } else {
                     showSyncSaveStatus('سەیڤکرا لەناوخۆ؛ کڵاود سەرکەوتوو نەبوو: ' + (err.message || String(err)), 'error', 8000);
@@ -896,6 +906,26 @@ let pendingRemotePullTimer = null;
                     button.style.opacity = '';
                 });
             }
+        }
+
+        function schedulePendingRemotePush(delay = 5000) {
+            if (!supabaseClient || remoteSyncBlockedByQuota || navigator.onLine === false ||
+                !pendingRemoteStates.size || pushDebounceTimer) return;
+            pushDebounceTimer = setTimeout(() => {
+                pushDebounceTimer = null;
+                Array.from(pendingRemoteStates.entries()).forEach(([key, value]) => {
+                    pushStateToRemote(key, value);
+                });
+            }, delay);
+        }
+
+        function restorePendingRemoteStates(states) {
+            states.forEach(({ state_key, state_value }) => {
+                if (!pendingRemoteStates.has(state_key)) {
+                    pendingRemoteStates.set(state_key, state_value);
+                }
+            });
+            schedulePendingRemotePush();
         }
 
         // Function to push a state key to Supabase
@@ -926,18 +956,20 @@ let pendingRemotePullTimer = null;
                             remoteSyncBlockedByQuota = true;
                             showSyncSaveStatus('کۆتا داتا تەواو بوو؛ زانیارییەکان لەم ئامێرەدا پارێزراون، بەڵام بۆ کڵاود ناچن.', 'error', 8000);
                         } else {
-                            showSyncSaveStatus('زانیارییەکان لەم ئامێرەدا پارێزراون، بەڵام هاوسەنگکردنی کڵاود سەرکەوتوو نەبوو.', 'error', 8000);
+                            showSyncSaveStatus('هاوسەنگکردن سەرکەوتوو نەبوو؛ دووبارە هەوڵ دەدرێت.', 'error', 8000);
                         }
                         console.error('Supabase push error:', error.message);
+                        restorePendingRemoteStates(states);
                     }
                 } catch (err) {
                     if (isSupabaseQuotaError(err)) {
                         remoteSyncBlockedByQuota = true;
                         showSyncSaveStatus('کۆتا داتا تەواو بوو؛ زانیارییەکان لەم ئامێرەدا پارێزراون، بەڵام بۆ کڵاود ناچن.', 'error', 8000);
                     } else {
-                        showSyncSaveStatus('زانیارییەکان لەم ئامێرەدا پارێزراون، بەڵام هاوسەنگکردنی کڵاود سەرکەوتوو نەبوو.', 'error', 8000);
+                        showSyncSaveStatus('هاوسەنگکردن سەرکەوتوو نەبوو؛ دووبارە هەوڵ دەدرێت.', 'error', 8000);
                     }
                     console.error('Failed to push state:', err);
+                    restorePendingRemoteStates(states);
                 }
             }, 500);
         }
@@ -1005,6 +1037,8 @@ let pendingRemotePullTimer = null;
                     showSyncSaveStatus('کۆتا داتا تەواو بوو؛ هاوسەنگکردنی کڵاود وەستێنرا.', 'error', 8000);
                 } else {
                     showSyncSaveStatus('وەرگرتنی نوێکارییەکان لە کڵاود سەرکەوتوو نەبوو: ' + (err.message || String(err)), 'error', 8000);
+                    pendingRemotePull = true;
+                    schedulePendingRemotePull(5000);
                 }
                 console.error('Failed to pull remote states:', err.message || err);
             } finally {
@@ -1013,10 +1047,37 @@ let pendingRemotePullTimer = null;
             }
         }
 
+        function scheduleRealtimeReconnect(delay) {
+            if (!supabaseClient || remoteSyncBlockedByQuota || realtimeRetryTimer) return;
+            const retryDelay = delay === undefined ? realtimeRetryDelay : delay;
+            if (delay === undefined) {
+                realtimeRetryDelay = Math.min(realtimeRetryDelay * 2, 30000);
+            }
+
+            realtimeRetryTimer = setTimeout(async () => {
+                realtimeRetryTimer = null;
+                if (document.visibilityState === 'hidden') return;
+
+                const oldChannel = remoteSyncChannel;
+                if (oldChannel) {
+                    remoteSyncChannel = null;
+                    replacingRealtimeChannel = true;
+                    try {
+                        await supabaseClient.removeChannel(oldChannel);
+                    } catch (error) {
+                        console.error('Failed to remove stale Supabase channel:', error);
+                    } finally {
+                        replacingRealtimeChannel = false;
+                    }
+                }
+                subscribeToRemoteSync();
+            }, retryDelay);
+        }
+
         // Subscribe to real-time changes
         function subscribeToRemoteSync() {
-            if (!supabaseClient || remoteSyncBlockedByQuota) return;
-            supabaseClient
+            if (!supabaseClient || remoteSyncBlockedByQuota || remoteSyncChannel) return;
+            remoteSyncChannel = supabaseClient
                 .channel('public:project_state')
                 .on('postgres_changes', {
                     event: '*',
@@ -1077,9 +1138,25 @@ let pendingRemotePullTimer = null;
                     }
                 })
                 .subscribe((status, error) => {
-                    if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+                    if (status === 'SUBSCRIBED') {
+                        realtimeConnected = true;
+                        realtimeFailureNotified = false;
+                        realtimeRetryDelay = 2000;
+                        if (realtimeRetryTimer) {
+                            clearTimeout(realtimeRetryTimer);
+                            realtimeRetryTimer = null;
+                        }
+                        pendingRemotePull = true;
+                        schedulePendingRemotePull();
+                    } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+                        realtimeConnected = false;
+                        if (replacingRealtimeChannel) return;
                         console.error('Supabase realtime subscription failed:', error || status);
-                        showSyncSaveStatus('پەیوەندی کڵاود بۆ نوێکارییە خێراکان کارا نییە؛ تکایە ئینتەرنێت بپشکنە.', 'error', 8000);
+                        if (!realtimeFailureNotified) {
+                            showSyncSaveStatus('پەیوەندی خێرای کڵاود پچڕا؛ دووبارە پەیوەندی پێوە دەکرێت.', 'error', 8000);
+                            realtimeFailureNotified = true;
+                        }
+                        scheduleRealtimeReconnect();
                     }
                 });
         }
@@ -1106,6 +1183,7 @@ let pendingRemotePullTimer = null;
                             showSyncSaveStatus('ناردنی نوێکاری بۆ کڵاود سەرکەوتوو نەبوو: ' + (error.message || String(error)), 'error', 8000);
                         }
                         console.error('Supabase immediate push error:', error.message);
+                        restorePendingRemoteStates(payload.map(({ state_key, state_value }) => ({ state_key, state_value })));
                     }
                 }).catch(err => {
                     if (isSupabaseQuotaError(err)) {
@@ -1115,11 +1193,11 @@ let pendingRemotePullTimer = null;
                         showSyncSaveStatus('ناردنی نوێکاری بۆ کڵاود سەرکەوتوو نەبوو: ' + (err.message || String(err)), 'error', 8000);
                     }
                     console.error('Failed to push state immediately:', err);
+                    restorePendingRemoteStates(payload.map(({ state_key, state_value }) => ({ state_key, state_value })));
                 });
         }
 
         function saveToLocal(isImmediate) {
-            // Update last local change time to prevent remote pulls from overwriting active edits
             const allData = {};
             for (let m = 1; m <= 12; m++) {
                 const table = document.getElementById(`table-m-${m}`);
@@ -1744,7 +1822,15 @@ let pendingRemotePullTimer = null;
             if (document.visibilityState === 'visible') {
                 if (pendingRemotePull) schedulePendingRemotePull();
                 else pullAllStatesFromRemote();
+                if (!realtimeConnected) scheduleRealtimeReconnect(250);
+                schedulePendingRemotePush(250);
             }
+        });
+        window.addEventListener('online', () => {
+            pendingRemotePull = true;
+            schedulePendingRemotePull(250);
+            schedulePendingRemotePush(250);
+            if (!realtimeConnected) scheduleRealtimeReconnect(250);
         });
 
         // --- Localization ---

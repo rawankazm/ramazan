@@ -183,7 +183,7 @@ input[readonly] {
 
 /* Keep the glass type text in one centered line and preserve Kurdish shaping. */
 .active-table td:nth-child(10) input {
-  direction: rtl;
+  direction: auto;
   unicode-bidi: isolate;
   text-align: center;
   text-align-last: center;
@@ -195,6 +195,12 @@ input[readonly] {
   font-feature-settings: "liga" 1, "calt" 1;
   padding: 0 6px;
   box-sizing: border-box;
+}
+
+table th:nth-child(10),
+table td:nth-child(10) {
+  min-width: 220px !important;
+  width: 220px !important;
 }
 
 /* Center and pad the footer row values to prevent overlap and text squeeze */

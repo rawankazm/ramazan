@@ -633,12 +633,35 @@ let remoteSyncBlockedByQuota = false;
             const cell = input.closest('td');
             if (cell && cell.cellIndex === 3) return;
 
-            input.style.width = '100%';
-            input.style.maxWidth = '100%';
-            input.style.minWidth = '0';
+            const text = input.value || input.placeholder || '';
+            const canvas = adjustInputWidth.canvas || (adjustInputWidth.canvas = document.createElement('canvas'));
+            const context = canvas.getContext('2d');
+            context.font = window.getComputedStyle(input).font;
+            const textWidth = context.measureText(text).width;
+            const minWidth = (cell && (cell.cellIndex === 1 || cell.cellIndex === 2)) ? 160 : 100;
+            const finalWidth = Math.min(Math.max(Math.ceil(textWidth + 24), minWidth), 900);
+
+            input.style.width = `${finalWidth}px`;
+            input.style.maxWidth = 'none';
+            input.style.minWidth = `${minWidth}px`;
             input.style.boxSizing = 'border-box';
             input.style.textAlign = 'center';
+            input.style.textAlignLast = 'center';
             input.style.unicodeBidi = 'plaintext';
+
+            if (cell) {
+                cell.style.width = `${finalWidth}px`;
+                cell.style.minWidth = `${finalWidth}px`;
+                const table = cell.closest('table');
+                const columnIndex = cell.cellIndex;
+                if (table) {
+                    const header = table.querySelector(`thead th:nth-child(${columnIndex + 1})`);
+                    if (header) {
+                        header.style.width = `${finalWidth}px`;
+                        header.style.minWidth = `${finalWidth}px`;
+                    }
+                }
+            }
         }
 
         function adjustAllInputsWidth() {

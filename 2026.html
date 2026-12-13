@@ -633,25 +633,61 @@ let remoteSyncBlockedByQuota = false;
             const cell = input.closest('td');
             if (cell && cell.cellIndex === 3) return;
 
-            const text = input.value || input.placeholder || '';
-            const canvas = adjustInputWidth.canvas || (adjustInputWidth.canvas = document.createElement('canvas'));
-            const context = canvas.getContext('2d');
-            context.font = window.getComputedStyle(input).font;
-            const textWidth = context.measureText(text).width;
-            const minWidth = (cell && (cell.cellIndex === 1 || cell.cellIndex === 2)) ? 160 : 100;
-            const finalWidth = Math.min(Math.max(Math.ceil(textWidth + 24), minWidth), 900);
-
-            const isKurdishOrArabicPage = document.documentElement.lang === 'ku' || document.documentElement.lang === 'ar';
-            input.dir = isKurdishOrArabicPage ? 'rtl' : 'ltr';
-            input.lang = document.documentElement.lang || 'ku';
-            input.style.direction = isKurdishOrArabicPage ? 'rtl' : 'ltr';
-            input.style.width = `${finalWidth}px`;
-            input.style.maxWidth = 'none';
-            input.style.minWidth = `${minWidth}px`;
-            input.style.boxSizing = 'border-box';
+            const lang = document.documentElement.lang || 'ku';
+            input.dir = lang === 'en' ? 'ltr' : 'rtl';
+            input.lang = lang;
+            input.style.direction = lang === 'en' ? 'ltr' : 'rtl';
             input.style.textAlign = 'center';
             input.style.textAlignLast = 'center';
             input.style.unicodeBidi = 'plaintext';
+            input.style.whiteSpace = 'nowrap';
+            input.style.overflow = 'visible';
+            input.style.lineHeight = '40px';
+            input.style.height = '40px';
+            input.style.padding = '0 6px';
+            input.style.boxSizing = 'border-box';
+
+            recalculateTextColumnWidths(cell.closest('table'));
+        }
+
+        function recalculateTextColumnWidths(table) {
+            if (!table) return;
+            const canvas = recalculateTextColumnWidths.canvas || (recalculateTextColumnWidths.canvas = document.createElement('canvas'));
+            const context = canvas.getContext('2d');
+            const textColumns = [1, 2, 9, 11, 12, 13, 16];
+
+            textColumns.forEach(columnIndex => {
+                const header = table.querySelector(`thead th:nth-child(${columnIndex + 1})`);
+                const cells = Array.from(table.querySelectorAll(`tbody td:nth-child(${columnIndex + 1})`));
+                let widest = header ? header.innerText.length * 10 : 100;
+
+                if (header) {
+                    context.font = window.getComputedStyle(header).font;
+                    widest = Math.max(widest, Math.ceil(context.measureText(header.innerText).width + 24));
+                }
+
+                cells.forEach(cell => {
+                    const input = cell.querySelector('input[type="text"], input:not([type])');
+                    if (!input) return;
+                    context.font = window.getComputedStyle(input).font;
+                    const text = input.value || '';
+                    const measured = text ? Math.ceil(context.measureText(text).width + 24) : 100;
+                    widest = Math.max(widest, measured);
+                });
+
+                const minWidth = columnIndex === 1 || columnIndex === 2 ? 160 : 120;
+                const finalWidth = Math.max(minWidth, Math.min(widest, 600));
+                const columnSelector = `th:nth-child(${columnIndex + 1}), td:nth-child(${columnIndex + 1})`;
+                table.querySelectorAll(columnSelector).forEach(columnCell => {
+                    columnCell.style.width = `${finalWidth}px`;
+                    columnCell.style.minWidth = `${finalWidth}px`;
+                });
+
+                cells.forEach(cell => {
+                    const input = cell.querySelector('input[type="text"], input:not([type])');
+                    if (input) input.style.width = `${finalWidth}px`;
+                });
+            });
         }
 
         function adjustAllInputsWidth() {

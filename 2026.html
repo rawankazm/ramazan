@@ -632,21 +632,12 @@ let remoteSyncBlockedByQuota = false;
             if (!input || input.type === 'checkbox' || input.type === 'number' || input.type === 'hidden' || input.type === 'file') return;
             const cell = input.closest('td');
             if (cell && cell.cellIndex === 3) return;
-            
-            const text = input.value || input.placeholder || '';
-            const tempSpan = document.createElement('span');
-            tempSpan.style.visibility = 'hidden';
-            tempSpan.style.position = 'absolute';
-            tempSpan.style.whiteSpace = 'pre';
-            tempSpan.style.font = window.getComputedStyle(input).font;
-            tempSpan.textContent = text;
-            document.body.appendChild(tempSpan);
-            const width = tempSpan.getBoundingClientRect().width;
-            document.body.removeChild(tempSpan);
-            
-            const minWidth = (cell && (cell.cellIndex === 1 || cell.cellIndex === 2)) ? 160 : 100;
-            const finalWidth = Math.max(width + 24, minWidth);
-            input.style.width = finalWidth + 'px';
+
+            // Keep inputs inside their table cells. Setting width from the text
+            // length expands RTL cells and pushes their content outside the table.
+            input.style.width = '100%';
+            input.style.maxWidth = '100%';
+            input.style.boxSizing = 'border-box';
         }
 
         function adjustAllInputsWidth() {

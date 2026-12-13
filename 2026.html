@@ -641,6 +641,9 @@ let remoteSyncBlockedByQuota = false;
             const minWidth = (cell && (cell.cellIndex === 1 || cell.cellIndex === 2)) ? 160 : 100;
             const finalWidth = Math.min(Math.max(Math.ceil(textWidth + 24), minWidth), 900);
 
+            const hasArabicOrKurdish = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/.test(text);
+            input.dir = hasArabicOrKurdish ? 'rtl' : 'ltr';
+            input.style.direction = hasArabicOrKurdish ? 'rtl' : 'ltr';
             input.style.width = `${finalWidth}px`;
             input.style.maxWidth = 'none';
             input.style.minWidth = `${minWidth}px`;
@@ -648,20 +651,6 @@ let remoteSyncBlockedByQuota = false;
             input.style.textAlign = 'center';
             input.style.textAlignLast = 'center';
             input.style.unicodeBidi = 'plaintext';
-
-            if (cell) {
-                cell.style.width = `${finalWidth}px`;
-                cell.style.minWidth = `${finalWidth}px`;
-                const table = cell.closest('table');
-                const columnIndex = cell.cellIndex;
-                if (table) {
-                    const header = table.querySelector(`thead th:nth-child(${columnIndex + 1})`);
-                    if (header) {
-                        header.style.width = `${finalWidth}px`;
-                        header.style.minWidth = `${finalWidth}px`;
-                    }
-                }
-            }
         }
 
         function adjustAllInputsWidth() {

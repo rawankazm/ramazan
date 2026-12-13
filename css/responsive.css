@@ -186,7 +186,9 @@ input[readonly] {
   box-sizing: border-box;
   text-align: center !important;
   text-align-last: center !important;
+  direction: rtl;
   unicode-bidi: plaintext;
+  font-family: 'Speda', 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
   overflow: hidden;
   white-space: nowrap;
   letter-spacing: 0;

@@ -241,7 +241,7 @@
         }
 
         function initT1() {
-            cleanupHistoricalStateBackups();
+            cleanupStateBackups();
             const tabs = document.getElementById('tabs-container');
             const wrap = document.getElementById('tables-wrapper');
             const currentMonth = new Date().getMonth() + 1;
@@ -690,35 +690,9 @@ let replacingRealtimeChannel = false;
             });
         }
 
-        function backupLocalStateBeforeRemoteOverwrite(stateKey, remoteValue) {
-            if (stateKey !== STORAGE_KEY) return;
-            const localValue = localStorage.getItem(stateKey);
-            if (!localValue) return;
-            try {
-                if (isDeepEqual(JSON.parse(localValue), remoteValue)) return;
-            } catch (error) {
-                // An invalid local value is still preserved below.
-            }
-            cleanupHistoricalStateBackups();
-            const latestBackupKey = STORAGE_KEY + '_backup_latest';
-            try {
-                localStorage.setItem(latestBackupKey, localValue);
-            } catch (error) {
-                if (!isLocalStorageQuotaError(error)) throw error;
-                localStorage.removeItem(latestBackupKey);
-                try {
-                    localStorage.setItem(latestBackupKey, localValue);
-                } catch (backupError) {
-                    if (!isLocalStorageQuotaError(backupError)) throw backupError;
-                    console.warn('Latest state backup skipped because local storage is full.');
-                }
-            }
-        }
-
-        function cleanupHistoricalStateBackups() {
-            const latestBackupKey = STORAGE_KEY + '_backup_latest';
+        function cleanupStateBackups() {
             Object.keys(localStorage)
-                .filter(key => key.startsWith(STORAGE_KEY + '_backup_') && key !== latestBackupKey)
+                .filter(key => key.startsWith(STORAGE_KEY + '_backup_'))
                 .forEach(key => localStorage.removeItem(key));
         }
 
@@ -737,9 +711,7 @@ let replacingRealtimeChannel = false;
             } catch (error) {
                 if (!isLocalStorageQuotaError(error)) throw error;
 
-                Object.keys(localStorage)
-                    .filter(key => key.startsWith(STORAGE_KEY + '_backup_'))
-                    .forEach(key => localStorage.removeItem(key));
+                cleanupStateBackups();
                 localStorage.setItem(STORAGE_KEY, serialized);
             }
         }
@@ -1015,11 +987,9 @@ let replacingRealtimeChannel = false;
                                     localState = localVal ? JSON.parse(localVal) : null;
                                 } catch (error) {}
                                 const mergedState = mergeTableState(localState, item.state_value);
-                                backupLocalStateBeforeRemoteOverwrite(item.state_key, item.state_value);
                                 persistTableStateLocally(mergedState);
                                 pushStatesToRemoteImmediate([{ key: STORAGE_KEY, value: mergedState }]);
                             } else {
-                                backupLocalStateBeforeRemoteOverwrite(item.state_key, item.state_value);
                                 localStorage.setItem(item.state_key, JSON.stringify(item.state_value));
                             }
                             dataChanged = true;
@@ -1111,7 +1081,6 @@ let replacingRealtimeChannel = false;
                         isSyncingFromRemote = true;
                         try {
                             if (payload.eventType === 'DELETE') {
-                                backupLocalStateBeforeRemoteOverwrite(item.state_key, null);
                                 localStorage.removeItem(item.state_key);
                             } else {
                                 if (item.state_key === STORAGE_KEY) {
@@ -1120,11 +1089,9 @@ let replacingRealtimeChannel = false;
                                         localState = localVal ? JSON.parse(localVal) : null;
                                     } catch (error) {}
                                     const mergedState = mergeTableState(localState, item.state_value);
-                                    backupLocalStateBeforeRemoteOverwrite(item.state_key, item.state_value);
                                     persistTableStateLocally(mergedState);
                                     pushStatesToRemoteImmediate([{ key: STORAGE_KEY, value: mergedState }]);
                                 } else {
-                                    backupLocalStateBeforeRemoteOverwrite(item.state_key, item.state_value);
                                     localStorage.setItem(item.state_key, JSON.stringify(item.state_value));
                                 }
                             }

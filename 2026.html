@@ -706,7 +706,12 @@ let replacingRealtimeChannel = false;
             } catch (error) {
                 if (!isLocalStorageQuotaError(error)) throw error;
                 localStorage.removeItem(latestBackupKey);
-                localStorage.setItem(latestBackupKey, localValue);
+                try {
+                    localStorage.setItem(latestBackupKey, localValue);
+                } catch (backupError) {
+                    if (!isLocalStorageQuotaError(backupError)) throw backupError;
+                    console.warn('Latest state backup skipped because local storage is full.');
+                }
             }
         }
 
@@ -1011,7 +1016,7 @@ let replacingRealtimeChannel = false;
                                 } catch (error) {}
                                 const mergedState = mergeTableState(localState, item.state_value);
                                 backupLocalStateBeforeRemoteOverwrite(item.state_key, item.state_value);
-                                localStorage.setItem(item.state_key, JSON.stringify(mergedState));
+                                persistTableStateLocally(mergedState);
                                 pushStatesToRemoteImmediate([{ key: STORAGE_KEY, value: mergedState }]);
                             } else {
                                 backupLocalStateBeforeRemoteOverwrite(item.state_key, item.state_value);
@@ -1116,7 +1121,7 @@ let replacingRealtimeChannel = false;
                                     } catch (error) {}
                                     const mergedState = mergeTableState(localState, item.state_value);
                                     backupLocalStateBeforeRemoteOverwrite(item.state_key, item.state_value);
-                                    localStorage.setItem(item.state_key, JSON.stringify(mergedState));
+                                    persistTableStateLocally(mergedState);
                                     pushStatesToRemoteImmediate([{ key: STORAGE_KEY, value: mergedState }]);
                                 } else {
                                     backupLocalStateBeforeRemoteOverwrite(item.state_key, item.state_value);

@@ -594,6 +594,8 @@ let pushDebounceTimer = null;
 const pendingRemoteStates = new Map();
 let isPullingFromRemote = false;
 let remoteSyncBlockedByQuota = false;
+let pendingRemotePull = false;
+let pendingRemotePullTimer = null;
 
         function isSupabaseQuotaError(error) {
             const message = error && error.message ? error.message : String(error || '');
@@ -771,6 +773,18 @@ let remoteSyncBlockedByQuota = false;
             }
             return merged;
         }
+
+        function schedulePendingRemotePull() {
+            if (!pendingRemotePull || pendingRemotePullTimer) return;
+            const delay = Math.max(1000, 15000 - (Date.now() - lastLocalChangeTime));
+            pendingRemotePullTimer = setTimeout(() => {
+                pendingRemotePullTimer = null;
+                if (pendingRemotePull && document.visibilityState === 'visible') {
+                    pullAllStatesFromRemote();
+                }
+            }, delay);
+        }
+
         let manualSaveInProgress = false;
         let syncStatusTimer = null;
 
@@ -919,11 +933,16 @@ let remoteSyncBlockedByQuota = false;
         async function pullAllStatesFromRemote() {
             if (!supabaseClient || remoteSyncBlockedByQuota || isPullingFromRemote || document.visibilityState === 'hidden') return;
             
-            // Do not pull and overwrite if user is editing or has recently edited
             const isEditing = document.activeElement && 
                                document.activeElement.tagName === 'INPUT' && 
                                document.activeElement.closest('table');
-            if (isEditing || (Date.now() - lastLocalChangeTime < 15000)) {
+            if (isEditing) {
+                pendingRemotePull = true;
+                return;
+            }
+            if (Date.now() - lastLocalChangeTime < 15000) {
+                pendingRemotePull = true;
+                schedulePendingRemotePull();
                 return;
             }
 
@@ -937,6 +956,7 @@ let remoteSyncBlockedByQuota = false;
                 
                 if (error) throw error;
                 
+                pendingRemotePull = false;
                 if (data && data.length > 0) {
                     isSyncingFromRemote = true;
                     let dataChanged = false;
@@ -971,7 +991,12 @@ let remoteSyncBlockedByQuota = false;
                     }
                 }
             } catch (err) {
-                if (isSupabaseQuotaError(err)) remoteSyncBlockedByQuota = true;
+                if (isSupabaseQuotaError(err)) {
+                    remoteSyncBlockedByQuota = true;
+                    showSyncSaveStatus('کۆتا داتا تەواو بوو؛ هاوسەنگکردنی کڵاود وەستێنرا.', 'error', 8000);
+                } else {
+                    showSyncSaveStatus('وەرگرتنی نوێکارییەکان لە کڵاود سەرکەوتوو نەبوو.', 'error', 8000);
+                }
                 console.error('Failed to pull remote states:', err.message || err);
             } finally {
                 isSyncingFromRemote = false;
@@ -993,45 +1018,54 @@ let remoteSyncBlockedByQuota = false;
                     const item = payload.new || payload.old;
                     if (!item || item.sync_id !== SYNC_ID) return;
                     
-                    const localVal = localStorage.getItem(item.state_key);
-                    let isDifferent = false;
-                    try {
-                        const localObj = localVal ? JSON.parse(localVal) : null;
-                        isDifferent = !isDeepEqual(localObj, item.state_value);
-                    } catch (e) {
-                        isDifferent = true;
+                    const isEditing = document.activeElement && 
+                                      document.activeElement.tagName === 'INPUT' && 
+                                      document.activeElement.closest('table');
+                    if (isEditing || Date.now() - lastLocalChangeTime < 15000) {
+                        pendingRemotePull = true;
+                        if (!isEditing) schedulePendingRemotePull();
+                        return;
                     }
-                    
-                    if (isDifferent) {
-                        // Do not overwrite local storage if user is editing or has recently edited
-                        const isEditing = document.activeElement && 
-                                           document.activeElement.tagName === 'INPUT' && 
-                                           document.activeElement.closest('table');
-                        if (isEditing || (Date.now() - lastLocalChangeTime < 15000)) {
-                            return;
-                        }
 
-                        isSyncingFromRemote = true;
-                        if (payload.eventType === 'DELETE') {
-                            backupLocalStateBeforeRemoteOverwrite(item.state_key, null);
-                            localStorage.removeItem(item.state_key);
-                        } else {
-                            if (item.state_key === STORAGE_KEY) {
-                                let localState = null;
-                                try {
-                                    localState = localVal ? JSON.parse(localVal) : null;
-                                } catch (error) {}
-                                const mergedState = mergeTableState(localState, item.state_value);
-                                backupLocalStateBeforeRemoteOverwrite(item.state_key, item.state_value);
-                                localStorage.setItem(item.state_key, JSON.stringify(mergedState));
-                                pushStatesToRemoteImmediate([{ key: STORAGE_KEY, value: mergedState }]);
-                            } else {
-                                backupLocalStateBeforeRemoteOverwrite(item.state_key, item.state_value);
-                                localStorage.setItem(item.state_key, JSON.stringify(item.state_value));
-                            }
+                    const localVal = localStorage.getItem(item.state_key);
+                    let isDifferent = payload.eventType === 'DELETE';
+                    if (!isDifferent) {
+                        try {
+                            const localObj = localVal ? JSON.parse(localVal) : null;
+                            isDifferent = !isDeepEqual(localObj, item.state_value);
+                        } catch (e) {
+                            isDifferent = true;
                         }
-                        loadSavedData();
-                        isSyncingFromRemote = false;
+                    }
+
+                    if (isDifferent) {
+                        isSyncingFromRemote = true;
+                        try {
+                            if (payload.eventType === 'DELETE') {
+                                backupLocalStateBeforeRemoteOverwrite(item.state_key, null);
+                                localStorage.removeItem(item.state_key);
+                            } else {
+                                if (item.state_key === STORAGE_KEY) {
+                                    let localState = null;
+                                    try {
+                                        localState = localVal ? JSON.parse(localVal) : null;
+                                    } catch (error) {}
+                                    const mergedState = mergeTableState(localState, item.state_value);
+                                    backupLocalStateBeforeRemoteOverwrite(item.state_key, item.state_value);
+                                    localStorage.setItem(item.state_key, JSON.stringify(mergedState));
+                                    pushStatesToRemoteImmediate([{ key: STORAGE_KEY, value: mergedState }]);
+                                } else {
+                                    backupLocalStateBeforeRemoteOverwrite(item.state_key, item.state_value);
+                                    localStorage.setItem(item.state_key, JSON.stringify(item.state_value));
+                                }
+                            }
+                            loadSavedData();
+                        } catch (err) {
+                            console.error('Failed to apply realtime state:', err);
+                            showSyncSaveStatus('وەرگرتنی نوێکارییەکان لە کڵاود سەرکەوتوو نەبوو.', 'error', 8000);
+                        } finally {
+                            isSyncingFromRemote = false;
+                        }
                     }
                 })
                 .subscribe((status, error) => {
@@ -1681,6 +1715,17 @@ let remoteSyncBlockedByQuota = false;
                     console.error('Automatic local save failed:', error);
                     showSyncSaveStatus('سەیڤکردنی ناوخۆیی سەرکەوتوو نەبوو؛ تکایە شوێنی بەتاڵ بکەرەوە.', 'error', 6000);
                 }
+            }
+        });
+        document.addEventListener('focusout', (e) => {
+            if (e.target.tagName === 'INPUT' && e.target.closest('.table-body') && pendingRemotePull) {
+                schedulePendingRemotePull();
+            }
+        });
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+                if (pendingRemotePull) schedulePendingRemotePull();
+                else pullAllStatesFromRemote();
             }
         });
 

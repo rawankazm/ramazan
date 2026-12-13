@@ -183,11 +183,7 @@ input[readonly] {
 
 /* Keep every text input confined to its own table cell (fixes RTL overflow). */
 .active-table td input {
-  width: 100% !important;
-  max-width: 100% !important;
   box-sizing: border-box;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 html[lang="ku"] .active-table td:not(:nth-child(4)) input[type="text"],

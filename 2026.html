@@ -694,15 +694,35 @@ let pendingRemotePullTimer = null;
                 // An invalid local value is still preserved below.
             }
             const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-            localStorage.setItem(STORAGE_KEY + '_backup_' + stamp, localValue);
-            localStorage.setItem(STORAGE_KEY + '_backup_latest', localValue);
-
+            const latestBackupKey = STORAGE_KEY + '_backup_latest';
             const backupKeys = Object.keys(localStorage)
-                .filter(key => key.startsWith(STORAGE_KEY + '_backup_') && key !== STORAGE_KEY + '_backup_latest')
+                .filter(key => key.startsWith(STORAGE_KEY + '_backup_') && key !== latestBackupKey)
                 .sort();
-            while (backupKeys.length > 5) {
+            while (backupKeys.length > 4) {
                 localStorage.removeItem(backupKeys.shift());
             }
+
+            try {
+                localStorage.setItem(latestBackupKey, localValue);
+            } catch (error) {
+                if (!isLocalStorageQuotaError(error)) throw error;
+                backupKeys.forEach(key => localStorage.removeItem(key));
+                localStorage.setItem(latestBackupKey, localValue);
+            }
+            try {
+                localStorage.setItem(STORAGE_KEY + '_backup_' + stamp, localValue);
+            } catch (error) {
+                if (!isLocalStorageQuotaError(error)) throw error;
+                console.warn('Historical state backup skipped because local storage is full.');
+            }
+        }
+
+        function isLocalStorageQuotaError(error) {
+            return !!error && (
+                error.name === 'QuotaExceededError' ||
+                error.code === 22 ||
+                error.code === 1014
+            );
         }
 
         function persistTableStateLocally(value) {
@@ -710,12 +730,7 @@ let pendingRemotePullTimer = null;
             try {
                 localStorage.setItem(STORAGE_KEY, serialized);
             } catch (error) {
-                const isQuotaError = error && (
-                    error.name === 'QuotaExceededError' ||
-                    error.code === 22 ||
-                    error.code === 1014
-                );
-                if (!isQuotaError) throw error;
+                if (!isLocalStorageQuotaError(error)) throw error;
 
                 Object.keys(localStorage)
                     .filter(key => key.startsWith(STORAGE_KEY + '_backup_') && key !== STORAGE_KEY + '_backup_latest')
@@ -991,11 +1006,13 @@ let pendingRemotePullTimer = null;
                     }
                 }
             } catch (err) {
-                if (isSupabaseQuotaError(err)) {
+                if (isLocalStorageQuotaError(err)) {
+                    showSyncSaveStatus('بۆشایی پاشەکەوتی ئامێر پڕە؛ نوێکارییەکان لە کڵاود وەرنەگیراون.', 'error', 8000);
+                } else if (isSupabaseQuotaError(err)) {
                     remoteSyncBlockedByQuota = true;
                     showSyncSaveStatus('کۆتا داتا تەواو بوو؛ هاوسەنگکردنی کڵاود وەستێنرا.', 'error', 8000);
                 } else {
-                    showSyncSaveStatus('وەرگرتنی نوێکارییەکان لە کڵاود سەرکەوتوو نەبوو.', 'error', 8000);
+                    showSyncSaveStatus('وەرگرتنی نوێکارییەکان لە کڵاود سەرکەوتوو نەبوو: ' + (err.message || String(err)), 'error', 8000);
                 }
                 console.error('Failed to pull remote states:', err.message || err);
             } finally {

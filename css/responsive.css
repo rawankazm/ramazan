@@ -184,11 +184,12 @@ input[readonly] {
 /* Keep the glass type text in one centered line and preserve Kurdish shaping. */
 .active-table td:nth-child(10) input {
   direction: rtl;
-  unicode-bidi: plaintext;
+  unicode-bidi: isolate;
   text-align: center;
   text-align-last: center;
   white-space: nowrap;
-  overflow: visible;
+  overflow: hidden;
+  text-overflow: clip;
   letter-spacing: 0;
   word-spacing: 0;
   font-feature-settings: "liga" 1, "calt" 1;

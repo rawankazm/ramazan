@@ -80,7 +80,7 @@
                     }});
                     if (result.error || !result.data.user || result.data.user.identities?.length===0) throw result.error;
                     form.reset();status.dataset.ok='true';
-                    status.textContent=result.data.session?'ئەکاونت دروست کرا.':'ئەکاونت دروست کرا. یوزەر دەبێت ئیمەیڵەکەی پشتڕاست بکاتەوە.';
+                    status.textContent=result.data.session?'ئەکاونت دروست کرا. یوزەر ئێستا دەتوانێت لۆگین بکات.':'ئەکاونت دروست کرا. یوزەر دەبێت ئیمەیڵەکەی پشتڕاست بکاتەوە.';
                 }
             } catch {
                 status.textContent=login?'چوونەژوورەوە سەرکەوتوو نەبوو. ئیمەیڵ، وشەی نهێنی و دەسەڵاتەکەت بپشکنە.':'ئەکاونت دروست نەکرا. ئیمەیڵ و وشەی نهێنی بپشکنە.';

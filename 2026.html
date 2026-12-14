@@ -699,9 +699,31 @@ let replacingRealtimeChannel = false;
         function isLocalStorageQuotaError(error) {
             return !!error && (
                 error.name === 'QuotaExceededError' ||
+                error.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
                 error.code === 22 ||
-                error.code === 1014
+                error.code === 1014 ||
+                /quota|storage.*full|پڕ/i.test(error.message || '')
             );
+        }
+
+        function compactTableStateForLocalStorage(value) {
+            if (!value || typeof value !== 'object') return value;
+            const compact = JSON.parse(JSON.stringify(value));
+
+            Object.keys(compact).forEach(month => {
+                if (!Array.isArray(compact[month])) return;
+                compact[month].forEach(row => {
+                    if (!Array.isArray(row)) return;
+                    row.forEach((cell, index) => {
+                        if (typeof cell !== 'string') return;
+                        if (cell.length > 120000 || cell.startsWith('data:image/') || (cell.startsWith('["data:image/') && cell.length > 100000)) {
+                            row[index] = '';
+                        }
+                    });
+                });
+            });
+
+            return compact;
         }
 
         function persistTableStateLocally(value) {
@@ -712,7 +734,14 @@ let replacingRealtimeChannel = false;
                 if (!isLocalStorageQuotaError(error)) throw error;
 
                 cleanupStateBackups();
-                localStorage.setItem(STORAGE_KEY, serialized);
+                try {
+                    localStorage.setItem(STORAGE_KEY, serialized);
+                } catch (retryError) {
+                    if (!isLocalStorageQuotaError(retryError)) throw retryError;
+
+                    const compact = compactTableStateForLocalStorage(value);
+                    localStorage.setItem(STORAGE_KEY, JSON.stringify(compact));
+                }
             }
         }
 

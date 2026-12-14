@@ -161,6 +161,29 @@
                 display: none !important;
             }
         }
+        @media screen {
+            html[data-access=admin] #tables-wrapper .active-table thead th:first-child,
+            html[data-access=admin] #tables-wrapper .active-table tbody td.row-id {
+                display:table-cell!important; min-width:66px; white-space:nowrap;
+            }
+            .row-grip {
+                display:inline-block; width:30px; height:36px; padding:0; margin-inline-start:4px;
+                vertical-align:middle; border:0; border-radius:6px; background:transparent;
+                color:#475569; cursor:grab; touch-action:none; user-select:none;
+            }
+            .row-grip::before {
+                content:""; display:inline-block; width:14px; height:21px; vertical-align:middle;
+                background:radial-gradient(circle,currentColor 1.7px,transparent 2px) 0 0/7px 7px;
+            }
+            .row-grip:is(:hover,:focus-visible,:active) {background:#dbeafe;color:#15569b}
+            .moving-order .row-grip {cursor:grabbing}
+            .moving-order td {opacity:.55}
+            .drop-above td {box-shadow:inset 0 4px #087e61}
+            .drop-below td {box-shadow:inset 0 -4px #087e61}
+        }
+        .is-generating-pdf .row-grip {display:none}
+        @media print { .row-grip {display:none} }
+
     </style>
 </head>
 <body onmouseup="stopSelecting()">
@@ -410,7 +433,7 @@
 
         async function checkIncomingData() {
             if (!account || dispatcher()) return;
-            if (!initialRemoteLoadComplete || writing || failedSave || document.hidden) return;
+            if (rowDrag || !initialRemoteLoadComplete || writing || failedSave || document.hidden) return;
             const orderKey = localStorage.getItem('2026_data') ? '2026_data'
                 : Object.keys(localStorage).filter(k => k.startsWith('2026_data:')).sort()[0];
             if (!orderKey) return;
@@ -485,7 +508,7 @@
 
         async function processPendingGlassDesigns() {
             if (dispatcher()) return;
-            if (!initialRemoteLoadComplete || writing || failedSave || document.hidden) return;
+            if (rowDrag || !initialRemoteLoadComplete || writing || failedSave || document.hidden) return;
             const pending = JSON.parse(localStorage.getItem('glass_design_pending_2026') || '[]');
             if (!Array.isArray(pending) || !pending.length) return;
 
@@ -847,7 +870,7 @@ let replacingRealtimeChannel = false;
         document.addEventListener('input', event => {
             if (event.target.closest('table')) lastInput = performance.now();
         }, true);
-        const editing = () => performance.now() - lastInput < 600 && document.activeElement?.matches('table input:not([type=checkbox]):not([readonly]):not(:disabled)');
+        const editing = () => !!rowDrag || performance.now() - lastInput < 600 && document.activeElement?.matches('table input:not([type=checkbox]):not([readonly]):not(:disabled)');
 
         function schedulePendingRemotePush(delay = 5000) {
             clearTimeout(pushDebounceTimer);
@@ -878,6 +901,19 @@ let replacingRealtimeChannel = false;
                     if (additions.length && remaining.length && (!choose || !confirm('مانگ ' + m + ' | ' + additions.length + ' ڕیزی ناوخۆیی جیاواز هەیە. وەک ڕیزی زیادە لەگەڵ هەموو ڕیزەکانی کڵاود بیانپارێزم؟'))) return null;
                     merged[m] = [...additions,...c];
                     continue;
+                }
+                // Never merge a dispatch edit by position after another device moved the order.
+                const identity = row => JSON.stringify(row.slice(0,14));
+                const positions = new Map();
+                a.forEach((line,index) => {
+                    if (!emptyOrder(line)) positions.set(identity(line),index);
+                });
+                for (const side of [b,c]) {
+                    const offset = side.length - a.length;
+                    if (side.some((line,index) => {
+                        const key = identity(line);
+                        return positions.has(key) && (!a[index-offset] || identity(a[index-offset]) !== key);
+                    })) return null;
                 }
                 // New orders are prepended. Only align older rows when their positions are unambiguous.
                 const left = b.length - a.length, right = c.length - a.length;
@@ -1473,12 +1509,109 @@ let replacingRealtimeChannel = false;
             if (tbody) saveToLocal(true, tbody.closest('table'));
         }
 
-        function renumber(b) {
-            b.querySelectorAll('tr').forEach((r, i) => {
-                const rowId = r.querySelector('.row-id');
-                if(rowId) rowId.innerText = i + 1;
+        // The number remains a selection target. Only the grip moves the entire row.
+        let rowDrag = null;
+        function renumber(body) {
+            Array.from(body.rows).forEach((row, index) => {
+                const cell = row.cells[0];
+                if (!cell?.classList.contains('row-id')) return;
+                if (!cell.firstElementChild) {
+                    cell.replaceChildren(document.createElement('span'));
+                    if (account?.role === 'admin') {
+                        const grip = document.createElement('button');
+                        grip.type = 'button';
+                        grip.className = 'row-grip';
+                        grip.title = 'بۆ گۆڕینی شوێنی ڕیزەکە ڕایبکێشە یان تیرەکانی سەرەوە و خوارەوە بەکاربهێنە';
+                        cell.append(grip);
+                    }
+                }
+                cell.firstElementChild.textContent = index + 1;
+                cell.querySelector('.row-grip')?.setAttribute('aria-label', 'گواستنەوەی ڕیزی ' + (index + 1));
             });
         }
+
+        function moveOrder(row, target) {
+            const body = row.parentElement;
+            if (!ready || account?.role !== 'admin' || !target || row === target ||
+                target.parentElement !== body || !row.closest('.active-table')) return;
+            const down = row.sectionRowIndex < target.sectionRowIndex;
+            body.insertBefore(row, down ? target.nextSibling : target);
+            renumber(body);
+            saveToLocal(true, body.closest('table'));
+        }
+
+        function markDestination(drag) {
+            const hit = document.elementFromPoint(drag.x, drag.y)?.closest('tr');
+            const target = hit && hit !== drag.row && hit.parentElement === drag.body ? hit : null;
+            if (target === drag.target) return;
+            drag.target?.classList.remove('drop-above','drop-below');
+            drag.target = target;
+            if (target) target.classList.add(drag.row.sectionRowIndex < target.sectionRowIndex ? 'drop-below' : 'drop-above');
+        }
+
+        function scrollDrag() {
+            const drag = rowDrag;
+            if (!drag) return;
+            const rect = drag.scroller.getBoundingClientRect();
+            const top = Math.max(0, rect.top), bottom = Math.min(innerHeight, rect.bottom);
+            const speed = drag.y < top + 36 ? -12 : drag.y > bottom - 36 ? 12 : 0;
+            if (speed && drag.y >= top && drag.y <= bottom) {
+                const before = drag.scroller.scrollTop;
+                drag.scroller.scrollTop += speed;
+                if (before === drag.scroller.scrollTop) window.scrollBy(0,speed);
+                markDestination(drag);
+            }
+            drag.frame = requestAnimationFrame(scrollDrag);
+        }
+
+        function finishDrag(event) {
+            const drag = rowDrag;
+            if (!drag || (event?.pointerId != null && event.pointerId !== drag.id)) return;
+            rowDrag = null;
+            cancelAnimationFrame(drag.frame);
+            drag.row.classList.remove('moving-order');
+            drag.target?.classList.remove('drop-above','drop-below');
+            if (drag.grip.hasPointerCapture(drag.id)) drag.grip.releasePointerCapture(drag.id);
+            if (event?.type === 'pointerup' && drag.row.parentElement === drag.body &&
+                drag.before === renderedState) moveOrder(drag.row, drag.target);
+            if (pendingRemotePull) schedulePendingRemotePull();
+        }
+
+        const orderGrid = document.getElementById('tables-wrapper');
+        orderGrid.addEventListener('pointerdown', event => {
+            const grip = event.target.closest('.row-grip');
+            if (!grip || rowDrag || !event.isPrimary || event.button !== 0 || account?.role !== 'admin') return;
+            event.preventDefault();
+            stopSelecting();
+            const row = grip.closest('tr');
+            grip.setPointerCapture(event.pointerId);
+            rowDrag = {row, grip, id:event.pointerId, body:row.parentElement, scroller:orderGrid,
+                before:renderedState, x:event.clientX, y:event.clientY};
+            row.classList.add('moving-order');
+        });
+        orderGrid.addEventListener('pointermove', event => {
+            if (!rowDrag || event.pointerId !== rowDrag.id) return;
+            rowDrag.x = event.clientX;
+            rowDrag.y = event.clientY;
+            markDestination(rowDrag);
+            if (!rowDrag.frame) rowDrag.frame = requestAnimationFrame(scrollDrag);
+        });
+        for (const type of ['pointerup','pointercancel','lostpointercapture']) orderGrid.addEventListener(type, finishDrag);
+        window.addEventListener('blur', () => finishDrag());
+        document.addEventListener('keydown', event => {
+            if (event.key === 'Escape') finishDrag();
+            const grip = event.target.closest?.('.row-grip');
+            if (!grip || rowDrag || !['ArrowUp','ArrowDown'].includes(event.key)) return;
+            event.preventDefault();
+            const row = grip.closest('tr');
+            const step = event.key === 'ArrowUp' ? 'previousElementSibling' : 'nextElementSibling';
+            let target = row[step];
+            while (target && target.style.display === 'none') target = target[step];
+            moveOrder(row, target);
+            grip.focus({preventScroll:true});
+            grip.scrollIntoView({block:'nearest',inline:'nearest'});
+        });
+
 
         function filterTable() {
             const val = document.getElementById('searchInput').value.trim().toLowerCase();
@@ -1771,7 +1904,7 @@ let replacingRealtimeChannel = false;
             m.style.display = (m.style.display === 'block') ? 'none' : 'block';
         }
 
-        function startSelecting(e, c) { if (dispatcher()) return; if(e.button===0){isSelecting=true; c.parentElement.classList.toggle('selected-row');} }
+        function startSelecting(e, c) { if (dispatcher() || e.target.closest(".row-grip")) return; if(e.button===0){isSelecting=true; c.parentElement.classList.toggle('selected-row');} }
         function dragSelecting(c) { if(isSelecting) c.parentElement.classList.add('selected-row'); }
         function stopSelecting() { isSelecting=false; }
 

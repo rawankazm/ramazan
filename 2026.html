@@ -343,6 +343,7 @@
                 <td style="text-align:center"><input type="checkbox" class="driver-editable mobile-edit"></td>
                 <td><input type="text" class="driver-editable mobile-edit"></td>`;
             tbody.appendChild(tr);
+            return tr;
         }
 
         function glassDesignCellMarkup() {
@@ -454,7 +455,6 @@
                     refreshGlassDesignPreview(tr);
                 }
                 document.querySelectorAll('.table-body').forEach(tbody => renumber(tbody));
-                sortRowsByDate(tbody, 'desc');
                 
                 if (!await saveToLocal(true)) return;
                 localStorage.removeItem(orderKey);
@@ -569,7 +569,6 @@
                 refreshGlassDesignPreview(tr);
                 tbody.insertBefore(tr, tbody.firstChild);
                 renumber(tbody);
-                sortRowsByDate(tbody, 'desc');
                 changed = true;
             });
 
@@ -1172,7 +1171,6 @@ let replacingRealtimeChannel = false;
                             lastRow.querySelector('.tot-in').value = Math.round(m2 * pr);
                         });
                         renumber(tbody);
-                        sortRowsByDate(tbody, 'desc');
                     }
                 } catch(err) {
                     console.error("Error parsing local state data:", err);
@@ -1271,28 +1269,9 @@ let replacingRealtimeChannel = false;
         function addNewRow() {
             const tbody = document.querySelector('.active-table .table-body');
             if(tbody) {
-                const tr = document.createElement("tr");
-                tr.innerHTML = `
-                    <td class="row-id" onmousedown="startSelecting(event, this)" onmouseenter="dragSelecting(this)" oncontextmenu="handleRightClick(event, this)"></td>
-                    <td><input type="text"></td>
-                    <td><input type="text"></td>
-                    <td><input type="text" value="${getDefaultDateString(activeMonthGlobal)}"></td>
-                    <td style="text-align:center"><input type="checkbox" class="mobile-edit"></td>
-                    <td><input type="number"></td>
-                    <td><input type="number" class="m2-in" oninput="calcT1(this)"></td>
-                    <td><input type="number" class="pr-in" oninput="calcT1(this)"></td>
-                    <td><input type="text" class="tot-in" readonly style="color:red; font-weight:bold;"></td>
-                    <td><input type="text"></td>
-                    <td style="text-align:center"><input type="checkbox" class="mobile-edit"></td>
-                    <td><input type="text"></td>
-                    <td><input type="text"></td>
-                    <td><input type="text"></td>
-                    ${glassDesignCellMarkup()}
-                    <td style="text-align:center"><input type="checkbox" class="driver-editable mobile-edit"></td>
-                    <td><input type="text" class="driver-editable mobile-edit"></td>`;
-                tbody.insertBefore(tr, tbody.firstChild);
+                const tr = createEmptyRow(tbody, activeMonthGlobal);
+                tbody.prepend(tr);
                 renumber(tbody);
-                sortRowsByDate(tbody, 'desc');
                 applyDriverEditModeBasedOnViewport();
                 adjustAllInputsWidth();
                 const companyInput = tr.querySelector('td:nth-child(2) input');
@@ -1309,51 +1288,6 @@ let replacingRealtimeChannel = false;
                 const rowId = r.querySelector('.row-id');
                 if(rowId) rowId.innerText = i + 1;
             });
-        }
-
-        function parseTableDate(value) {
-            const text = String(value == null ? '' : value).trim();
-            let match = text.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
-            if (match) {
-                return new Date(Number(match[3]), Number(match[2]) - 1, Number(match[1])).getTime();
-            }
-            match = text.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
-            if (match) {
-                return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])).getTime();
-            }
-            const timestamp = Date.parse(text);
-            return Number.isNaN(timestamp) ? null : timestamp;
-        }
-
-        function sortRowsByDate(tbody, direction = 'desc') {
-            if (!tbody) return;
-            const rows = Array.from(tbody.querySelectorAll(':scope > tr'));
-            const emptyRows = [];
-            const dataRows = [];
-
-            rows.forEach(row => {
-                const inputs = Array.from(row.querySelectorAll('input'));
-                const companyInput = inputs[0];
-                const ownerInput = inputs[1];
-                const isEmpty = !String(companyInput?.value || '').trim() &&
-                    !String(ownerInput?.value || '').trim();
-                if (isEmpty) emptyRows.push(row);
-                else dataRows.push(row);
-            });
-
-            dataRows.sort((a, b) => {
-                const aInputs = a.querySelectorAll('input');
-                const bInputs = b.querySelectorAll('input');
-                const aTime = parseTableDate(aInputs[2]?.value);
-                const bTime = parseTableDate(bInputs[2]?.value);
-                if (aTime === null && bTime === null) return 0;
-                if (aTime === null) return 1;
-                if (bTime === null) return -1;
-                return direction === 'desc' ? bTime - aTime : aTime - bTime;
-            });
-
-            dataRows.concat(emptyRows).forEach(row => tbody.appendChild(row));
-            renumber(tbody);
         }
 
         function filterTable() {
@@ -1577,6 +1511,7 @@ let replacingRealtimeChannel = false;
                 const offset = hasIndexColumn ? 1 : 0;
                 const defaultMonth = activeMonthGlobal || new Date().getMonth() + 1;
 
+                const imports = new Map();
                 let importedCount = 0;
                 for (let rowIndex = startIndex; rowIndex < rows.length; rowIndex++) {
                     const rowData = rows[rowIndex];
@@ -1588,9 +1523,13 @@ let replacingRealtimeChannel = false;
                     const importMonth = getImportMonth(importDate) || defaultMonth;
                     const tbody = document.querySelector(`#table-m-${importMonth} .table-body`);
                     if (!tbody) continue;
-                    const targetRow = Array.from(tbody.rows).find(isBlankImportTarget);
-                    if (!targetRow) createEmptyRow(tbody, importMonth);
-                    const row = targetRow || tbody.lastElementChild;
+                    if (!imports.has(tbody)) imports.set(tbody, {
+                        blanks: Array.from(tbody.rows).filter(isBlankImportTarget).reverse(),
+                        batch: document.createDocumentFragment()
+                    });
+                    const {blanks, batch} = imports.get(tbody);
+                    const row = blanks.pop() || createEmptyRow(tbody, importMonth);
+                    batch.appendChild(row);
                     const inputs = Array.from(row.querySelectorAll('input'));
                     const values = {
                         0: rowData[sourceIndex(0)] || '',
@@ -1620,8 +1559,10 @@ let replacingRealtimeChannel = false;
                     return;
                 }
 
-                renumber(tbody);
-                document.querySelectorAll('.table-body').forEach(sortTbody => sortRowsByDate(sortTbody, 'desc'));
+                for (const [body, {batch}] of imports) {
+                    body.prepend(batch);
+                    renumber(body);
+                }
                 filterTable();
                 applyDriverEditModeBasedOnViewport();
                 adjustAllInputsWidth();
@@ -1697,20 +1638,6 @@ let replacingRealtimeChannel = false;
                 } catch (error) {
                     console.error('Automatic local save failed:', error);
                     showSyncSaveStatus('سەیڤکردنی ناوخۆیی سەرکەوتوو نەبوو؛ تکایە شوێنی بەتاڵ بکەرەوە.', 'error', 6000);
-                }
-            }
-            if (e.target.tagName === 'INPUT' && e.target.closest('.table-body')) {
-                const row = e.target.closest('tr');
-                const tbody = e.target.closest('.table-body');
-                const inputs = row ? Array.from(row.querySelectorAll('input')) : [];
-                if (row && inputs.indexOf(e.target) === 2) {
-                    try {
-                        sortRowsByDate(tbody, 'desc');
-                        saveToLocal(false, e.target.closest("table"));
-                    } catch (error) {
-                        console.error('Date sorting failed:', error);
-                        showSyncSaveStatus('سۆرتکردنی بەروار سەرکەوتوو نەبوو.', 'error', 6000);
-                    }
                 }
             }
         });

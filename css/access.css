@@ -1,0 +1,15 @@
+html:not(.authorized) body{display:none!important}
+.account-nav{display:flex;gap:8px;align-items:center;z-index:9999;flex:none}
+body>.account-nav{position:fixed;top:10px;left:12px}
+.account-nav a,.account-nav button{font:bold 14px "Segoe UI",Tahoma,sans-serif;background:#174d70;color:white;padding:10px 14px;border:0;border-radius:9px;text-decoration:none;cursor:pointer;white-space:nowrap;margin:0;width:auto}
+.account-nav button{background:#803c34}
+html[data-access=user] :is(.toolbar-add-btn,.toolbar-export-btn,.toolbar-home-btn,.toolbar-back-btn,.pdf-btn-nav,.archive-btn-nav,#context-menu){display:none!important}
+html[data-access=user] .table-body input:disabled{background:#f3f5f7;color:#172334;opacity:1;-webkit-text-fill-color:#172334}
+html[data-access=user] .driver-editable{background:#e0f5ea}
+@media print{.account-nav{display:none!important}}
+@media screen {
+  html[data-access=admin] body .controls > div.main-actions:first-child{display:flex!important;flex-wrap:wrap}
+  html[data-access=admin] body .active-table :is(td,th):is(:nth-child(8),:nth-child(9)){display:table-cell!important}
+  html[data-access=admin] body .controls{flex-wrap:wrap}
+  html[data-access=user] body .active-table .driver-editable{pointer-events:auto!important}
+}

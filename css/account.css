@@ -1,0 +1,15 @@
+*{box-sizing:border-box}
+body.account{margin:0;min-height:100svh;display:grid;place-items:center;padding:24px 16px;background:radial-gradient(ellipse at top right,#264460,#0d192e 72%);font:16px/1.7 "Segoe UI",Tahoma,sans-serif;color:#16263a}
+main{width:min(100%,410px);border-top:5px solid #c76011;border-radius:20px;padding:32px;background:white;box-shadow:0 22px 65px #050c1e66}
+img{display:block;margin:0 auto 14px}
+h1{font-size:25px;text-align:center;margin:16px 0}
+label{display:block;font-weight:600;margin:14px 0}
+input,button{font:inherit;width:100%;border-radius:10px;padding:10px 14px}
+input{margin-top:6px;border:1px solid #bdcad6;background:#f6f9fc}
+input:focus{outline:3px solid #4a9eca55;border-color:#116387}
+button{background:#155779;color:white;font-weight:bold;border:none;cursor:pointer;margin-top:6px}
+button:disabled{opacity:.6}
+footer,p,a{font-size:14px;color:#465e73}
+footer{border-top:1px solid #d9e1e9;padding-top:16px;text-align:center}
+[role=status]{color:#a42e24;margin:12px 0}
+[role=status][data-ok=true]{color:#086646}

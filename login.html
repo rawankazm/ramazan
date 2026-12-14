@@ -1,13 +1,19 @@
-<!DOCTYPE html>
-<html lang="ku" dir="rtl">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta http-equiv="refresh" content="0;url=Dashboard.html">
-    <title>سیستەمی DS</title>
-</head>
-<body>
-    <p>چوونەژوورەوە پێویست نییە. <a href="Dashboard.html">بگەڕێوە بۆ پانێڵ</a>.</p>
-    <script>window.location.replace('Dashboard.html');</script>
-</body>
-</html>
+<!doctype html>
+<html lang="ckb" dir="rtl"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>چوونەژوورەوە | Basma</title>
+<link rel="stylesheet" href="css/account.css">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="js/access.js" defer></script></head>
+<body class="account">
+<main>
+<img src="1.png" alt="Basma Al-Ebdaa Company" width="160">
+<h1>چوونەژوورەوە</h1>
+<form method="post" id="login">
+<label>ئیمەیڵ<input name="email" type="email" autocomplete="username" dir="ltr" placeholder="name@example.com" required></label>
+<label>وشەی نهێنی<input name="password" type="password" autocomplete="current-password" dir="ltr" required></label>
+<button>چوونەژوورەوە</button>
+<p role="status" aria-live="polite"></p>
+</form>
+<footer>بۆ دروستکردنی ئەکاونت پەیوەندی بە ئەدمین بکە.</footer>
+</main></body></html>

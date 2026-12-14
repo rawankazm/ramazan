@@ -319,7 +319,7 @@
                 checkIncomingData();
                 processPendingGlassDesigns();
             }, 2000);
-            setInterval(checkVersion, 4000);
+            setInterval(checkVersion, 2000);
         }
 
         function createEmptyRow(tbody, m) {
@@ -816,9 +816,9 @@ let replacingRealtimeChannel = false;
                 if (pending()) schedulePendingRemotePush(1200);
             };
         }
-        function notifyPeers() {
+        function notifyPeers(force = false) {
             if (realtimeConnected) {
-                remoteSyncChannel.send({type:'broadcast',event:'orders-saved',payload:{version:cache.getItem(versionKey)}})
+                remoteSyncChannel.send({type:'broadcast',event:'orders-saved',payload:{version:cache.getItem(versionKey),force}})
                     .catch(console.warn);
             }
         }
@@ -835,7 +835,11 @@ let replacingRealtimeChannel = false;
 
         const pending = () => cache.getItem(dirtyKey);
         const scoped = query => query.eq('sync_scope', SYNC_SCOPE).eq('sync_id', SYNC_ID);
-        const editing = () => document.activeElement?.matches('table input:not([type=checkbox]):not([readonly]):not(:disabled)');
+        let lastInput = -Infinity;
+        document.addEventListener('input', event => {
+            if (event.target.closest('table')) lastInput = performance.now();
+        }, true);
+        const editing = () => performance.now() - lastInput < 600 && document.activeElement?.matches('table input:not([type=checkbox]):not([readonly]):not(:disabled)');
 
         function schedulePendingRemotePush(delay = 5000) {
             clearTimeout(pushDebounceTimer);
@@ -843,56 +847,128 @@ let replacingRealtimeChannel = false;
             pushDebounceTimer = setTimeout(flushChanges, delay);
         }
 
-        function flushChanges() {
+        const baseKey = STORAGE_KEY + '_base';
+        const emptyOrder = row => row.every((v,i) => i === 2 || i === 7 || !v);
+        const equalRow = (a,b) => a.length === b.length && a.every((v,i) =>
+            i === 7 || v === b[i] || (i === 2 && emptyOrder(a) && emptyOrder(b)));
+        function mergeOrders(base, local, cloud, choose = false) {
+            const merged = {};
+            for (let m = 1; m <= 12; m++) {
+                const a = base?.[m], b = local[m], c = cloud[m];
+                if (![b,c].every(rows => Array.isArray(rows) && rows.every(r => Array.isArray(r) && r.length >= 15 && r.length <= 17))) throw Error('Invalid orders');
+                if (isDeepEqual(b,c) || isDeepEqual(a,c)) { merged[m] = b; continue; }
+                if (isDeepEqual(a,b)) { merged[m] = c; continue; }
+                // Older pending saves lack a baseline. Match identical rows once, preserving duplicate orders.
+                if (!a) {
+                    const remaining = c.filter(r => !emptyOrder(r));
+                    const additions = [];
+                    for (const r of b.filter(r => !emptyOrder(r))) {
+                        const index = remaining.findIndex(s => equalRow(r,s));
+                        if (index >= 0) remaining.splice(index,1);
+                        else additions.push(r);
+                    }
+                    if (additions.length && remaining.length && (!choose || !confirm('مانگ ' + m + ' | ' + additions.length + ' ڕیزی ناوخۆیی جیاواز هەیە. وەک ڕیزی زیادە لەگەڵ هەموو ڕیزەکانی کڵاود بیانپارێزم؟'))) return null;
+                    merged[m] = [...additions,...c];
+                    continue;
+                }
+                // New orders are prepended. Only align older rows when their positions are unambiguous.
+                const left = b.length - a.length, right = c.length - a.length;
+                if (left < 0 || right < 0) return null;
+                const rows = [...b.slice(0,left), ...c.slice(0,right)];
+                for (let i=0; i<a.length; i++) {
+                    const old = a[i], l = b[i+left], r = c[i+right];
+                    if (equalRow(l,r) || equalRow(old,r)) { rows.push(l); continue; }
+                    if (equalRow(old,l)) { rows.push(r); continue; }
+                    if (old.length !== l.length || old.length !== r.length || emptyOrder(old)) return null;
+                    const row = [...l];
+                    for (let j=0; j<old.length; j++) {
+                        if (j === 7 || l[j] === r[j] || r[j] === old[j]) continue;
+                        if (l[j] === old[j]) row[j] = r[j];
+                        else {
+                            if (!choose) return null;
+                            const label = document.querySelector('#table-m-' + m + ' thead tr:last-child')?.cells[j+1]?.textContent || j+1;
+                            const pick = prompt('مانگ ' + m + ' | ' + old[0] + ' | ' + old[1] + ' | ' + label +
+                                '\n1  ئەم ئامێرە  ' + String(l[j]).slice(0,70) + '\n2  کڵاود  ' + String(r[j]).slice(0,70) +
+                                '\n١ یان ٢ هەڵبژێرە');
+                            if (!['1','2','١','٢'].includes(pick)) return null;
+                            if (pick === '2' || pick === '٢') row[j] = r[j];
+                        }
+                    }
+                    row[7] = String(Math.round((parseFloat(row[5]) || 0) * (parseFloat(row[6]) || 0)));
+                    rows.push(row);
+                }
+                merged[m] = rows;
+            }
+            return merged;
+        }
+
+        function flushChanges(choose = false) {
             if (sending) return sending;
             if (!pending() || failedSave || !supabaseClient || conflict) return;
             clearTimeout(pushDebounceTimer);
             const token = pending();
-            const current = cache.getItem(STORAGE_KEY);
-            const version = cache.getItem(versionKey);
             const row = (key, value) => ({sync_scope: SYNC_SCOPE, sync_id: SYNC_ID, state_key:key, state_value:value});
             sending = (async () => {
-                if (!await persisted || pending() !== token || failedSave) return;
-                const value = JSON.parse(current);
-                if (!value) throw Error('Missing table');
-                const table = supabaseClient.from('project_state');
-                const query = version
-                    ? scoped(table.update({state_value:value})).eq('state_key', STORAGE_KEY).eq('updated_at', version)
-                    : table.insert(row(STORAGE_KEY, value));
-                const {data,error} = await query.select('updated_at');
-                if (error && error.code !== '23505') throw error;
-                if (error || !data?.length) {
-                    // A retry may follow a successful write whose response was lost.
-                    const result = await scoped(supabaseClient.from('project_state').select('state_value,updated_at')).eq('state_key', STORAGE_KEY);
-                    if (result.error) throw result.error;
-                    const remote = result.data?.[0];
-                    if (!remote || !isDeepEqual(remote.state_value, value)) {
-                        if (pending() !== token) return;
-                        conflict = true;
-                        showSyncSaveStatus('داتای کڵاود جیاوازە. کۆپی ناوخۆیی پارێزراوە. بۆ بەراوردکردن سەیڤ دابگرە.', 'error', 60000);
-                        return;
+                for (let attempt=0; attempt<3; attempt++) {
+                    if (!await persisted || pending() !== token || failedSave) return;
+                    const current = cache.getItem(STORAGE_KEY);
+                    const version = cache.getItem(versionKey);
+                    const value = JSON.parse(current);
+                    if (!value) throw Error('Missing table');
+                    const table = supabaseClient.from('project_state');
+                    const query = version
+                        ? scoped(table.update({state_value:value})).eq('state_key', STORAGE_KEY).eq('updated_at', version)
+                        : table.insert(row(STORAGE_KEY, value));
+                    const {data,error} = await query.select('updated_at');
+                    if (error && error.code !== '23505') throw error;
+                    let updated = data?.[0]?.updated_at;
+                    if (!updated) {
+                        const result = await scoped(supabaseClient.from('project_state').select('state_value,updated_at')).eq('state_key', STORAGE_KEY);
+                        if (result.error) throw result.error;
+                        const remote = result.data?.[0];
+                        if (!remote?.updated_at) throw Error('No remote version');
+                        updated = remote.updated_at;
+                        if (!isDeepEqual(remote.state_value,value)) {
+                            if (pending() !== token) return;
+                            const merged = mergeOrders(JSON.parse(cache.getItem(baseKey)),value,remote.state_value,choose);
+                            if (!merged) {
+                                conflict = true;
+                                showSyncSaveStatus('دوو گۆڕانکاری پێویستیان بە پشکنینە. بۆ هەڵبژاردن سەیڤ دابگرە.', 'busy', 10000);
+                                return;
+                            }
+                            cache.setItem(baseKey, JSON.stringify(remote.state_value));
+                            cache.setItem(versionKey, updated);
+                            persistTableStateLocally(merged);
+                            if (!isDeepEqual(value,merged)) loadSavedData(current);
+                            commitRecord();
+                            continue;
+                        }
                     }
-                    cache.setItem(versionKey, remote.updated_at);
-                } else cache.setItem(versionKey, data[0].updated_at);
-                if (pending() !== token) {
-                    commitRecord();
+                    cache.setItem(versionKey, updated);
+                    cache.setItem(baseKey, current);
                     notifyPeers();
+                    if (pending() !== token) { commitRecord(); return; }
+                    const flag = cache.getItem(flagKey);
+                    if (flag !== cache.getItem('syncedFlag')) {
+                        const result = await supabaseClient.from('project_state').upsert(row(flagKey, flag), {onConflict:'sync_scope,sync_id,state_key'});
+                        if (result.error) { commitRecord(); throw result.error; }
+                        cache.setItem('syncedFlag',flag);
+                        notifyPeers(true);
+                    }
+                    if (pending() === token) {
+                        cache.removeItem(dirtyKey);
+                        cache.removeItem(baseKey);
+                    }
+                    await commitRecord();
                     return;
                 }
-                const flag = cache.getItem(STORAGE_KEY + '_finalized');
-                const result = await supabaseClient.from('project_state').upsert(row(STORAGE_KEY + '_finalized', flag), {onConflict:'sync_scope,sync_id,state_key'});
-                if (result.error) throw result.error;
-                notifyPeers();
-                if (pending() === token) {
-                    cache.removeItem(dirtyKey);
-                    await commitRecord();
-                }
+                throw Error('Concurrent updates');
             })().catch(error => {
                 console.error(error);
                 showSyncSaveStatus('لە ئامێرەکە پاشەکەوت کرا. ناردن بۆ کڵاود دووبارە دەکرێتەوە.', 'error', 8000);
             }).finally(() => {
                 sending = null;
-                if (pending()) schedulePendingRemotePush(token === pending() ? 5000 : 40);
+                if (pending()) schedulePendingRemotePush(token === pending() ? 5000 : 0);
                 else if (pendingRemotePull) schedulePendingRemotePull();
             });
             return sending;
@@ -901,28 +977,47 @@ let replacingRealtimeChannel = false;
         async function triggerManualSave() {
             if (manualSaveInProgress || !ready) return;
             manualSaveInProgress = true;
+            showSyncSaveStatus('خەریکی پاشەکەوتکردنە…', 'busy', 8000);
             try {
-                if (conflict) {
-                    const link = document.createElement('a');
-                    link.href = URL.createObjectURL(new Blob([cache.getItem(STORAGE_KEY)], {type:'application/json'}));
-                    link.download = 'Basma-local-' + Date.now() + '.json';
-                    link.click();
-                    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
-                    if (!confirm('کۆپی JSON داگیرا؟ بۆ گۆڕینی خشتەی ناوخۆیی بە خشتەی کڵاود OK دابگرە. بۆ پاراستنی خشتەی ناوخۆیی Cancel دابگرە.')) return;
-                    await pullAllStatesFromRemote(true);
+                if (failedSave || !renderedState || (!pending() && !cache.getItem(versionKey))) {
+                    if (!await saveToLocal(true)) return;
+                }
+                if (!await persisted || failedSave) return;
+                if (!supabaseClient) {
+                    showSyncSaveStatus('تەنها لە ئامێرەکە پاشەکەوت کرا', 'busy');
                     return;
                 }
-                if (!await saveToLocal(true)) return;
-                await flushChanges();
-                if (!pending()) showSyncSaveStatus('پاشەکەوت کرا');
-                else if (!supabaseClient) showSyncSaveStatus('تەنها لە ئامێرەکە پاشەکەوت کرا', 'error');
+                if (!pending()) {
+                    notifyPeers(true);
+                    showSyncSaveStatus('پاشەکەوت کرا');
+                    return;
+                }
+                const choose = conflict;
+                conflict = false;
+                const active = sending;
+                if (active) await active;
+                if (pending() && !conflict && !failedSave) await flushChanges(choose);
+
+                if (!pending() && !failedSave) showSyncSaveStatus('لە کڵاود پاشەکەوت کرا');
+                else if (choose && conflict) {
+                    if (confirm('ڕیزەکان جیاوازن. دەتەوێت کۆپییەکی JSON لە داتای ئەم ئامێرە دابگریت؟')) {
+                        const link = document.createElement('a');
+                        link.href = URL.createObjectURL(new Blob([cache.getItem(STORAGE_KEY)], {type:'application/json'}));
+                        link.download = 'Basma-local-' + Date.now() + '.json';
+                        link.click();
+                        setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+                        if (confirm('تەنها ئەگەر کۆپییەکەت پاراستووە، بۆ جێگرتنەوەی خشتەی ئەم ئامێرە بە خشتەی کڵاود OK دابگرە.')) await pullAllStatesFromRemote(true);
+                    }
+                }
             } finally { manualSaveInProgress = false; }
         }
+
 
         async function pullAllStatesFromRemote(resolveConflict = false) {
             if (!ready || !supabaseClient || document.hidden || failedSave) return;
             if (isPullingFromRemote || editing() || sending || (pending() && !resolveConflict)) {
                 pendingRemotePull = true;
+                if (editing()) schedulePendingRemotePull(610);
                 return;
             }
             const token = pending(), before = renderedState;
@@ -949,11 +1044,11 @@ let replacingRealtimeChannel = false;
                 const previousVersion = cache.getItem(versionKey);
                 const previousFlag = cache.getItem(flagKey);
                 if (changed) persistTableStateLocally(value);
-                if (flag) cache.setItem(STORAGE_KEY + '_finalized', String(flag.state_value));
+                if (flag) { cache.setItem(flagKey, flag.state_value); cache.setItem('syncedFlag',flag.state_value); }
                 cache.setItem(versionKey, main.updated_at);
-                if (resolveConflict) { cache.removeItem(dirtyKey); conflict = false; }
+                if (resolveConflict) { cache.removeItem(baseKey); cache.removeItem(dirtyKey); conflict = false; }
                 if (changed || resolveConflict || previousVersion !== main.updated_at || previousFlag !== cache.getItem(flagKey)) commitRecord();
-                if (changed) loadSavedData();
+                if (changed) loadSavedData(before);
                 else if (flag && previousFlag !== cache.getItem(flagKey)) {
                     document.body.classList.toggle('finalized', String(flag.state_value) === '1');
                     applyDriverEditModeBasedOnViewport();
@@ -997,7 +1092,7 @@ let replacingRealtimeChannel = false;
             remoteSyncChannel = supabaseClient
                 .channel('public:project_state')
                 .on('broadcast', {event:'orders-saved'}, ({payload}) => {
-                    if (payload?.version === cache.getItem(versionKey)) return;
+                    if (!payload?.force && payload?.version === cache.getItem(versionKey)) return;
                     pendingRemotePull = true;
                     schedulePendingRemotePull(0);
                 })
@@ -1065,6 +1160,7 @@ let replacingRealtimeChannel = false;
                 const flag = document.body.classList.contains('finalized') ? '1' : '0';
                 const token = Date.now() + '-' + Math.random();
                 const serialized = JSON.stringify(allData);
+                if (!pending() && previous && cache.getItem(versionKey)) cache.setItem(baseKey, previous);
                 cache.setItem(dirtyKey, token);
                 cache.setItem(flagKey, flag);
                 cache.setItem(STORAGE_KEY, serialized);
@@ -1079,7 +1175,8 @@ let replacingRealtimeChannel = false;
             }
         }
 
-        function loadSavedData() {
+        function loadSavedData(previous = null) {
+            const prior = JSON.parse(previous);
             // Save active element info to restore focus after rendering
             const activeEl = document.activeElement;
             let activeInfo = null;
@@ -1131,7 +1228,7 @@ let replacingRealtimeChannel = false;
                 try {
                     const allData = JSON.parse(saved);
                     for (let m = 1; m <= 12; m++) {
-                        if (!allData[m]) continue;
+                        if (!allData[m] || isDeepEqual(prior?.[m], allData[m])) continue;
                         const table = document.getElementById(`table-m-${m}`);
                         if(!table) continue;
                         const tbody = table.querySelector('.table-body');
@@ -1146,18 +1243,8 @@ let replacingRealtimeChannel = false;
                             const inputs = Array.from(lastRow.querySelectorAll('input')).filter(input => input.type !== 'file');
                             rowData.forEach((val, idx) => {
                                 if (inputs[idx]) {
-                                    const isCurrentlyActive = activeInfo && 
-                                        activeInfo.tableId === table.id && 
-                                        activeInfo.trIndex === trIndex && 
-                                        activeInfo.tdIndex === idx + 1;
-                                    
-                                    if (isCurrentlyActive) {
-                                        if (inputs[idx].type === 'checkbox') inputs[idx].checked = activeEl.checked;
-                                        else inputs[idx].value = activeEl.value;
-                                    } else {
-                                        if (inputs[idx].type === 'checkbox') inputs[idx].checked = val;
-                                        else inputs[idx].value = val;
-                                    }
+                                    if (inputs[idx].type === 'checkbox') inputs[idx].checked = val;
+                                    else inputs[idx].value = val;
                                 }
                             });
                             if (inputs[0] && inputs[1] && inputs[2]) {

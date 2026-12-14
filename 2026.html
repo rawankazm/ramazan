@@ -308,9 +308,9 @@
             loadSavedData();
             ready = true;
             schedulePendingRemotePush(0);
+            subscribeToRemoteSync();
             pullAllStatesFromRemote().finally(() => {
                 initialRemoteLoadComplete = true;
-                subscribeToRemoteSync();
                 checkIncomingData();
                 processPendingGlassDesigns();
             });
@@ -454,13 +454,11 @@
                     tr.querySelector('.glass-design-data').value = data.glass_design;
                     refreshGlassDesignPreview(tr);
                 }
-                document.querySelectorAll('.table-body').forEach(tbody => renumber(tbody));
-                
-                if (!await saveToLocal(true)) return;
+                renumber(tbody);
+                if (!await saveToLocal(true, table)) return;
                 localStorage.removeItem(orderKey);
                 updateTotals();
-                applyDriverEditModeBasedOnViewport();
-                adjustAllInputsWidth(); // Auto-resize text inputs to fit text
+                applyDriverEditModeBasedOnViewport([tr]);
 
                 // Switch active month tab to show the new imported entry
                 const monthBtn = document.getElementById(`btn-m-${orderMonth}`);
@@ -678,7 +676,7 @@ let replacingRealtimeChannel = false;
         }
 
         function adjustAllInputsWidth() {
-            document.querySelectorAll('table input').forEach(input => {
+            document.querySelectorAll('.active-table input').forEach(input => {
                 adjustInputWidth(input);
             });
         }
@@ -902,6 +900,73 @@ let replacingRealtimeChannel = false;
             return merged;
         }
 
+        // The browser keeps complete rows offline. Only the wire copy uses immutable image references.
+        const designPrefix = 'design2026_';
+        const designByKey = new Map(), keyByDesign = new Map();
+        const cloudDesigns = new Set();
+        async function designKey(text) {
+            if (keyByDesign.has(text)) return keyByDesign.get(text);
+            const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+            const key = designPrefix + Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2,'0')).join('');
+            designByKey.set(key,text);
+            keyByDesign.set(text,key);
+            return key;
+        }
+        function designRows(value) {
+            return Object.values(value || {}).flat().filter(r => Array.isArray(r) && typeof r[13] === 'string' && r[13]);
+        }
+        async function packOrders(value) {
+            if (!crypto.subtle) return value;
+            const needed = new Set();
+            await Promise.all(designRows(value).map(async r => {
+                if (!r[13].includes('data:image/')) return;
+                const key = await designKey(r[13]);
+                r[13] = key;
+                if (!cloudDesigns.has(key)) needed.add(key);
+            }));
+            // Commit every image before publishing references in the version-checked table.
+            const keys = [...needed];
+            const upload = async group => {
+                const batch = group.map(key => ({
+                    sync_scope:SYNC_SCOPE, sync_id:SYNC_ID, state_key:key, state_value:designByKey.get(key)
+                }));
+                const {data,error} = await supabaseClient.from('project_state').upsert(batch,
+                    {onConflict:'sync_scope,sync_id,state_key'}).select('state_key');
+                if (error) throw error;
+                if (!batch.every(r=>data?.some(d=>d.state_key===r.state_key))) throw Error('Image upload incomplete');
+                batch.forEach(r=>cloudDesigns.add(r.state_key));
+            };
+            while (keys.length) {
+                const jobs = [];
+                while (jobs.length < 3 && keys.length) jobs.push(upload(keys.splice(0,32)));
+                await Promise.all(jobs);
+            }
+            return value;
+        }
+        async function unpackOrders(value) {
+            const refs = designRows(value).filter(r=>/^design2026_[a-f0-9]{64}$/.test(r[13]));
+            if (!refs.length) return;
+            if (renderedState && refs.some(r=>!designByKey.has(r[13]))) {
+                await Promise.all(designRows(JSON.parse(renderedState)).filter(r=>r[13].includes('data:image/')).map(r=>designKey(r[13])));
+            }
+            const missing = [...new Set(refs.map(r=>r[13]).filter(key=>!designByKey.has(key)))];
+            const requests = [];
+            for (let i=0; i<missing.length; i+=32) {
+                requests.push(scoped(supabaseClient.from('project_state').select('state_key,state_value')).in('state_key',missing.slice(i,i+32)));
+            }
+            for (const {data,error} of await Promise.all(requests)) {
+                if (error) throw error;
+                await Promise.all(data.map(async item => {
+                    if (typeof item.state_value !== 'string' || await designKey(item.state_value) !== item.state_key) throw Error('Invalid design');
+                }));
+            }
+            for (const r of refs) {
+                if (!designByKey.has(r[13])) throw Error('Missing design');
+                cloudDesigns.add(r[13]);
+                r[13] = designByKey.get(r[13]);
+            }
+        }
+
         function flushChanges(choose = false) {
             if (sending) return sending;
             if (!pending() || failedSave || !supabaseClient || conflict) return;
@@ -915,10 +980,12 @@ let replacingRealtimeChannel = false;
                     const version = cache.getItem(versionKey);
                     const value = JSON.parse(current);
                     if (!value) throw Error('Missing table');
+                    const packed = await packOrders(value);
+                    if (pending() !== token || failedSave) return;
                     const table = supabaseClient.from('project_state');
                     const query = version
-                        ? scoped(table.update({state_value:value})).eq('state_key', STORAGE_KEY).eq('updated_at', version)
-                        : table.insert(row(STORAGE_KEY, value));
+                        ? scoped(table.update({state_value:packed})).eq('state_key', STORAGE_KEY).eq('updated_at', version)
+                        : table.insert(row(STORAGE_KEY, packed));
                     const {data,error} = await query.select('updated_at');
                     if (error && error.code !== '23505') throw error;
                     let updated = data?.[0]?.updated_at;
@@ -928,6 +995,8 @@ let replacingRealtimeChannel = false;
                         const remote = result.data?.[0];
                         if (!remote?.updated_at) throw Error('No remote version');
                         updated = remote.updated_at;
+                        await unpackOrders(remote.state_value);
+                        await unpackOrders(value);
                         if (!isDeepEqual(remote.state_value,value)) {
                             if (pending() !== token) return;
                             const merged = mergeOrders(JSON.parse(cache.getItem(baseKey)),value,remote.state_value,choose);
@@ -988,7 +1057,7 @@ let replacingRealtimeChannel = false;
                     return;
                 }
                 if (!pending()) {
-                    notifyPeers(true);
+                    notifyPeers();
                     showSyncSaveStatus('پاشەکەوت کرا');
                     return;
                 }
@@ -1037,6 +1106,11 @@ let replacingRealtimeChannel = false;
                 const value = main.state_value;
                 for (let m=1; m<=12; m++) {
                     if (!Array.isArray(value?.[m]) || !value[m].every(r => Array.isArray(r) && r.length >= 15 && r.length <= 17)) throw Error('Invalid table');
+                }
+                await unpackOrders(value);
+                if (failedSave || sending || pending() !== token || renderedState !== before) {
+                    pendingRemotePull = true;
+                    return;
                 }
                 const flag = data.find(item => item.state_key === STORAGE_KEY + '_finalized');
                 const changed = !isDeepEqual(JSON.parse(before), value);
@@ -1096,17 +1170,6 @@ let replacingRealtimeChannel = false;
                     pendingRemotePull = true;
                     schedulePendingRemotePull(0);
                 })
-                .on('postgres_changes', {
-                    event: '*',
-                    schema: 'public',
-                    table: 'project_state',
-                    filter: `sync_scope=eq.${SYNC_SCOPE}`
-                }, (payload) => {
-                    const item = payload.new || payload.old;
-                    if (item?.sync_id !== SYNC_ID || (item.state_key === STORAGE_KEY && item.updated_at === cache.getItem(versionKey))) return;
-                    pendingRemotePull = true;
-                    schedulePendingRemotePull();
-                })
                 .subscribe((status, error) => {
                     if (status === 'SUBSCRIBED') {
                         realtimeConnected = true;
@@ -1116,8 +1179,7 @@ let replacingRealtimeChannel = false;
                             clearTimeout(realtimeRetryTimer);
                             realtimeRetryTimer = null;
                         }
-                        pendingRemotePull = true;
-                        schedulePendingRemotePull();
+                        checkVersion();
                     } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
                         realtimeConnected = false;
                         if (replacingRealtimeChannel) return;
@@ -1177,6 +1239,7 @@ let replacingRealtimeChannel = false;
 
         function loadSavedData(previous = null) {
             const prior = JSON.parse(previous);
+            const editedRows = [];
             // Save active element info to restore focus after rendering
             const activeEl = document.activeElement;
             let activeInfo = null;
@@ -1232,11 +1295,17 @@ let replacingRealtimeChannel = false;
                         const table = document.getElementById(`table-m-${m}`);
                         if(!table) continue;
                         const tbody = table.querySelector('.table-body');
-                        tbody.innerHTML = ''; 
-                        
+                        const old = prior?.[m];
+                        const reuse = old && old.length === tbody.rows.length;
+                        if (!reuse) tbody.replaceChildren();
+                        const delta = reuse ? allData[m].length - old.length : 0;
+                        if (delta < 0) for (let i=0;i < -delta;i++) tbody.deleteRow(0);
+                        const inserted = document.createDocumentFragment();
                         allData[m].forEach((rowData, trIndex) => {
-                            createEmptyRow(tbody, m);
-                            const lastRow = tbody.lastElementChild;
+                            const index = trIndex - Math.max(delta,0);
+                            if (reuse && index >= 0 && isDeepEqual(rowData,old[trIndex-delta])) return;
+                            const lastRow = reuse && index >= 0 ? tbody.rows[index] : createEmptyRow(inserted,m);
+                            editedRows.push(lastRow);
                             // Saved rows normally contain 17 values. Do not remove or
                             // shift values: that corrupts the transport/driver columns.
                             if (rowData.length === 15) rowData.splice(13, 0, '');
@@ -1257,7 +1326,8 @@ let replacingRealtimeChannel = false;
                             const pr = parseFloat(lastRow.querySelector('.pr-in').value) || 0;
                             lastRow.querySelector('.tot-in').value = Math.round(m2 * pr);
                         });
-                        renumber(tbody);
+                        tbody.prepend(inserted);
+                        if (!reuse || delta) renumber(tbody);
                     }
                 } catch(err) {
                     console.error("Error parsing local state data:", err);
@@ -1267,7 +1337,7 @@ let replacingRealtimeChannel = false;
 
             // Apply driver-edit styles and behavior after loading/syncing
             if (typeof applyDriverEditModeBasedOnViewport === 'function') {
-                applyDriverEditModeBasedOnViewport();
+                applyDriverEditModeBasedOnViewport(prior ? editedRows : null);
             }
 
             // Lock driver fields on mobile only if finalized
@@ -1302,8 +1372,8 @@ let replacingRealtimeChannel = false;
                     console.error("Error restoring active input focus:", focusErr);
                 }
             }
-            updateEmptyRowDates();
-            adjustAllInputsWidth();
+            if (prior) editedRows.forEach(r=>r.querySelectorAll('input').forEach(adjustInputWidth));
+            else { updateEmptyRowDates(); adjustAllInputsWidth(); }
             filterTable();
         }
 
@@ -1336,14 +1406,13 @@ let replacingRealtimeChannel = false;
 
         function switchMonth(m, btn) {
             activeMonthGlobal = m;
-            updateEmptyRowDates();
-            adjustAllInputsWidth();
             document.querySelectorAll('.month-btn').forEach(b => b.classList.remove('active'));
             btn.classList.add('active');
             document.querySelectorAll('table').forEach(t => t.classList.remove('active-table'));
             const targetTable = document.getElementById(`table-m-${m}`);
             if(targetTable) {
                 targetTable.classList.add('active-table');
+                adjustAllInputsWidth();
                 const monthText = `مانگی ${m}`;
                 document.getElementById('monthDisplay').innerText = monthText;
                 const pm = document.getElementById('print-month');
@@ -1359,15 +1428,15 @@ let replacingRealtimeChannel = false;
                 const tr = createEmptyRow(tbody, activeMonthGlobal);
                 tbody.prepend(tr);
                 renumber(tbody);
-                applyDriverEditModeBasedOnViewport();
-                adjustAllInputsWidth();
+                applyDriverEditModeBasedOnViewport([tr]);
+                tr.querySelectorAll('input').forEach(adjustInputWidth);
                 const companyInput = tr.querySelector('td:nth-child(2) input');
                 if (companyInput) {
                     companyInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
                     if (!companyInput.disabled) companyInput.focus({ preventScroll: true });
                 }
             }
-            saveToLocal();
+            if (tbody) saveToLocal(true, tbody.closest('table'));
         }
 
         function renumber(b) {
@@ -1852,14 +1921,14 @@ let replacingRealtimeChannel = false;
 
         // On mobile/iPad allow editing only for inputs with class 'mobile-edit'.
         // On desktop/tablet > 1024px allow editing for all inputs.
-        function applyDriverEditModeBasedOnViewport() {
+        function applyDriverEditModeBasedOnViewport(rows) {
             const isMobile = isMobileUserAgent();
             if (isMobile) {
                 document.body.classList.add('is-mobile');
             } else {
                 document.body.classList.remove('is-mobile');
             }
-            const allInputs = document.querySelectorAll('table input');
+            const allInputs = Array.isArray(rows) ? rows.flatMap(r=>Array.from(r.querySelectorAll('input'))) : document.querySelectorAll('table input');
             allInputs.forEach(inp => {
                 if (isMobile) {
                     // Mobile/iPad: only inputs with class 'mobile-edit' are editable

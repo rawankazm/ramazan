@@ -457,7 +457,7 @@
                     refreshGlassDesignPreview(tr);
                 }
                 document.querySelectorAll('.table-body').forEach(tbody => renumber(tbody));
-                sortRowsByDate(tbody, 'asc');
+                sortRowsByDate(tbody, 'desc');
                 
                 localStorage.removeItem('2026_data'); 
                 saveToLocal(true); // Save immediately and push to Supabase synchronously
@@ -572,7 +572,7 @@
                 refreshGlassDesignPreview(tr);
                 tbody.insertBefore(tr, tbody.firstChild);
                 renumber(tbody);
-                sortRowsByDate(tbody, 'asc');
+                sortRowsByDate(tbody, 'desc');
                 changed = true;
             });
 
@@ -1326,7 +1326,7 @@ let replacingRealtimeChannel = false;
                             lastRow.querySelector('.tot-in').value = Math.round(m2 * pr);
                         });
                         renumber(tbody);
-                        sortRowsByDate(tbody, 'asc');
+                        sortRowsByDate(tbody, 'desc');
                     }
                 } catch(err) {
                     console.error("Error parsing local state data:", err);
@@ -1447,7 +1447,7 @@ let replacingRealtimeChannel = false;
                     <td><input type="text" class="driver-editable mobile-edit"></td>`;
                 tbody.insertBefore(tr, tbody.firstChild);
                 renumber(tbody);
-                sortRowsByDate(tbody, 'asc');
+                sortRowsByDate(tbody, 'desc');
                 applyDriverEditModeBasedOnViewport();
                 adjustAllInputsWidth();
                 const companyInput = tr.querySelector('td:nth-child(2) input');
@@ -1480,7 +1480,7 @@ let replacingRealtimeChannel = false;
             return Number.isNaN(timestamp) ? null : timestamp;
         }
 
-        function sortRowsByDate(tbody, direction = 'asc') {
+        function sortRowsByDate(tbody, direction = 'desc') {
             if (!tbody) return;
             const rows = Array.from(tbody.querySelectorAll(':scope > tr'));
             const emptyRows = [];
@@ -1776,7 +1776,7 @@ let replacingRealtimeChannel = false;
                 }
 
                 renumber(tbody);
-                document.querySelectorAll('.table-body').forEach(sortTbody => sortRowsByDate(sortTbody, 'asc'));
+                document.querySelectorAll('.table-body').forEach(sortTbody => sortRowsByDate(sortTbody, 'desc'));
                 filterTable();
                 applyDriverEditModeBasedOnViewport();
                 adjustAllInputsWidth();
@@ -1864,7 +1864,7 @@ let replacingRealtimeChannel = false;
                 const inputs = row ? Array.from(row.querySelectorAll('input')) : [];
                 if (row && inputs.indexOf(e.target) === 2) {
                     try {
-                        sortRowsByDate(tbody, 'asc');
+                        sortRowsByDate(tbody, 'desc');
                         saveToLocal();
                     } catch (error) {
                         console.error('Date sorting failed:', error);

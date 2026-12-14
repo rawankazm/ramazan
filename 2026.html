@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Main_System - 2026</title>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <style>
         body { 
@@ -214,6 +214,7 @@
             <h3 data-i18n="archive_title">ئەرشیفی ساڵانە</h3>
             <hr>
             <a href="#" style="display: block; padding: 10px; margin: 5px; background: #eee; text-decoration: none; color: #333; border-radius: 5px; font-weight: bold;" data-i18n="archive_2026">ساڵی ٢٠٢٦ (ئاکتیڤ)</a>
+            <button id="old-copy" hidden class="add-btn" onclick="downloadOriginal()">داگرتنی کۆپی پێش گواستنەوە (JSON)</button>
             <button class="add-btn" style="background:red; width: 100%; margin-top: 10px;" onclick="toggleArchive()" data-i18n="archive_close">داخستن</button>
         </div>
     </div>
@@ -240,8 +241,14 @@
             });
         }
 
-        function initT1() {
-            cleanupStateBackups();
+        async function initT1() {
+            try { await openOrders(); }
+            catch (error) {
+                console.error(error);
+                showSyncSaveStatus('بیرگەی وێبگەڕ نەکرایەوە. داتاکانی پێشوو مەسڕەوە. ڕێگە بە پاشەکەوتکردن بدە.', 'error', 60000);
+                return;
+            }
+
             const tabs = document.getElementById('tabs-container');
             const wrap = document.getElementById('tables-wrapper');
             const currentMonth = new Date().getMonth() + 1;
@@ -289,6 +296,7 @@
                 wrap.appendChild(table);
                 const tbody = table.querySelector('.table-body');
                 for(let i=0; i<15; i++) { createEmptyRow(tbody, m); }
+                renumber(tbody);
             }
             updateFooterLabelColspan();
             setLanguage(localStorage.getItem(LANG_KEY) || 'ku');
@@ -297,36 +305,21 @@
             document.getElementById('monthDisplay').innerText = initialMonthText;
             const pm = document.getElementById('print-month');
             if (pm) pm.innerText = initialMonthText;
-            setTimeout(() => {
-                loadSavedData();
-                const hasIncoming = localStorage.getItem('2026_data');
-                checkIncomingData(); 
-                
-                // Pull remote data on load & start listening to updates
-                // Delay pulling if there is incoming data to prevent race conditions
-                const pullDelay = hasIncoming ? 2000 : 0;
-                setTimeout(() => {
-                    if (typeof pullAllStatesFromRemote === 'function') {
-                        pullAllStatesFromRemote().then(() => {
-                            initialRemoteLoadComplete = true;
-                            processPendingGlassDesigns();
-                            if (typeof subscribeToRemoteSync === 'function') {
-                                subscribeToRemoteSync();
-                            }
-                        });
-                    }
-                }, pullDelay);
-            }, 100);
+            loadSavedData();
+            ready = true;
+            schedulePendingRemotePush(0);
+            pullAllStatesFromRemote().finally(() => {
+                initialRemoteLoadComplete = true;
+                subscribeToRemoteSync();
+                checkIncomingData();
+                processPendingGlassDesigns();
+            });
 
             setInterval(() => {
                 checkIncomingData();
                 processPendingGlassDesigns();
             }, 2000);
-            setInterval(() => {
-                if (document.visibilityState === 'visible' && typeof pullAllStatesFromRemote === 'function') {
-                    pullAllStatesFromRemote();
-                }
-            }, 60000);
+            setInterval(checkVersion, 4000);
         }
 
         function createEmptyRow(tbody, m) {
@@ -350,7 +343,6 @@
                 <td style="text-align:center"><input type="checkbox" class="driver-editable mobile-edit"></td>
                 <td><input type="text" class="driver-editable mobile-edit"></td>`;
             tbody.appendChild(tr);
-            renumber(tbody);
         }
 
         function glassDesignCellMarkup() {
@@ -408,10 +400,15 @@
             if (event.key === 'Escape') closeGlassDesign();
         });
 
-        function checkIncomingData() {
-            const transferData = localStorage.getItem('2026_data');
+        async function checkIncomingData() {
+            if (!initialRemoteLoadComplete || writing || failedSave || document.hidden) return;
+            const orderKey = localStorage.getItem('2026_data') ? '2026_data'
+                : Object.keys(localStorage).filter(k => k.startsWith('2026_data:')).sort()[0];
+            if (!orderKey) return;
+            const transferData = localStorage.getItem(orderKey);
             if (transferData) {
                 const data = JSON.parse(transferData);
+                const attribute = v => String(v ?? '').replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;');
                 
                 // Parse date and month from incoming data
                 let orderMonth = new Date().getMonth() + 1;
@@ -434,18 +431,18 @@
                 const tr = document.createElement("tr");
                 tr.innerHTML = `
                     <td class="row-id" onmousedown="startSelecting(event, this)" onmouseenter="dragSelecting(this)" oncontextmenu="handleRightClick(event, this)"></td>
-                    <td><input type="text" value="${data.company || ''}"></td>
-                    <td><input type="text" value="${data.owner || ''}"></td>
-                    <td><input type="text" value="${dateStr}"></td>
+                    <td><input type="text" value="${attribute(data.company)}"></td>
+                    <td><input type="text" value="${attribute(data.owner)}"></td>
+                    <td><input type="text" value="${attribute(dateStr)}"></td>
                     <td style="text-align:center"><input type="checkbox" class="mobile-edit"></td>
-                    <td><input type="number" class="count-in" oninput="updateTotals()" value="${data.q_total || ''}"></td>
-                    <td><input type="number" class="m2-in" oninput="calcT1(this)" value="${data.m2_total || ''}"></td>
+                    <td><input type="number" class="count-in" oninput="updateTotals()" value="${attribute(data.q_total)}"></td>
+                    <td><input type="number" class="m2-in" oninput="calcT1(this)" value="${attribute(data.m2_total)}"></td>
                     <td><input type="number" class="pr-in" oninput="calcT1(this)"></td>
                     <td><input type="text" class="tot-in" readonly style="color:red; font-weight:bold;"></td>
-                    <td><input type="text" value="${data.glass_type || ''}"></td>
+                    <td><input type="text" value="${attribute(data.glass_type)}"></td>
                     <td style="text-align:center"><input type="checkbox" class="mobile-edit"></td>
-                    <td><input type="text" value="${data.color || ''}"></td>
-                    <td><input type="text" value="${data.system || ''}"></td>
+                    <td><input type="text" value="${attribute(data.color)}"></td>
+                    <td><input type="text" value="${attribute(data.system)}"></td>
                     <td><input type="text"></td>
                     ${glassDesignCellMarkup()}
                     <td style="text-align:center"><input type="checkbox" class="driver-editable mobile-edit"></td>
@@ -459,8 +456,8 @@
                 document.querySelectorAll('.table-body').forEach(tbody => renumber(tbody));
                 sortRowsByDate(tbody, 'desc');
                 
-                localStorage.removeItem('2026_data'); 
-                saveToLocal(true); // Save immediately and push to Supabase synchronously
+                if (!await saveToLocal(true)) return;
+                localStorage.removeItem(orderKey);
                 updateTotals();
                 applyDriverEditModeBasedOnViewport();
                 adjustAllInputsWidth(); // Auto-resize text inputs to fit text
@@ -480,8 +477,8 @@
             return parts.map((part, index) => index < 2 ? part.padStart(2, '0') : part).join('/');
         }
 
-        function processPendingGlassDesigns() {
-            if (!initialRemoteLoadComplete) return;
+        async function processPendingGlassDesigns() {
+            if (!initialRemoteLoadComplete || writing || failedSave || document.hidden) return;
             const pending = JSON.parse(localStorage.getItem('glass_design_pending_2026') || '[]');
             if (!Array.isArray(pending) || !pending.length) return;
 
@@ -577,8 +574,9 @@
             });
 
             if (changed) {
-                localStorage.setItem('glass_design_pending_2026', JSON.stringify(remaining));
-                saveToLocal(true);
+                if (!await saveToLocal(true)) return;
+                if (remaining.length) localStorage.setItem('glass_design_pending_2026', JSON.stringify(remaining));
+                else localStorage.removeItem('glass_design_pending_2026');
                 updateTotals();
                 applyDriverEditModeBasedOnViewport();
                 adjustAllInputsWidth();
@@ -593,7 +591,7 @@ const SYNC_SCOPE = 'client';
 const SYNC_ID = 'shared_ramazan_2026';
 let isSyncingFromRemote = false;
 let pushDebounceTimer = null;
-const pendingRemoteStates = new Map();
+
 let isPullingFromRemote = false;
 let remoteSyncBlockedByQuota = false;
 let pendingRemotePull = false;
@@ -620,7 +618,7 @@ let replacingRealtimeChannel = false;
             const keys2 = Object.keys(obj2);
             if (keys1.length !== keys2.length) return false;
             for (let key of keys1) {
-                if (!keys2.includes(key) || !isDeepEqual(obj1[key], obj2[key])) {
+                if (!Object.prototype.hasOwnProperty.call(obj2, key) || !isDeepEqual(obj1[key], obj2[key])) {
                     return false;
                 }
             }
@@ -660,21 +658,15 @@ let replacingRealtimeChannel = false;
             }
         }
 
+        const measureContext = document.createElement('canvas').getContext('2d');
         function adjustInputWidth(input) {
             if (!input || input.type === 'checkbox' || input.type === 'number' || input.type === 'hidden' || input.type === 'file') return;
             const cell = input.closest('td');
             if (cell && cell.cellIndex === 3) return;
 
             const text = input.value || input.placeholder || '';
-            const tempSpan = document.createElement('span');
-            tempSpan.style.visibility = 'hidden';
-            tempSpan.style.position = 'absolute';
-            tempSpan.style.whiteSpace = 'pre';
-            tempSpan.style.font = window.getComputedStyle(input).font;
-            tempSpan.textContent = text;
-            document.body.appendChild(tempSpan);
-            const width = tempSpan.getBoundingClientRect().width;
-            document.body.removeChild(tempSpan);
+            measureContext.font = window.getComputedStyle(input).font;
+            const width = measureContext.measureText(text).width;
 
             const minWidth = (cell && (cell.cellIndex === 1 || cell.cellIndex === 2)) ? 160 : 100;
             const finalWidth = cell && cell.cellIndex === 9
@@ -692,12 +684,6 @@ let replacingRealtimeChannel = false;
             });
         }
 
-        function cleanupStateBackups() {
-            Object.keys(localStorage)
-                .filter(key => key.startsWith(STORAGE_KEY + '_backup_'))
-                .forEach(key => localStorage.removeItem(key));
-        }
-
         function isLocalStorageQuotaError(error) {
             return !!error && (
                 error.name === 'QuotaExceededError' ||
@@ -708,103 +694,18 @@ let replacingRealtimeChannel = false;
             );
         }
 
-        function compactTableStateForLocalStorage(value) {
-            if (!value || typeof value !== 'object') return value;
-            const compact = JSON.parse(JSON.stringify(value));
-
-            Object.keys(compact).forEach(month => {
-                if (!Array.isArray(compact[month])) return;
-                compact[month].forEach(row => {
-                    if (!Array.isArray(row)) return;
-                    row.forEach((cell, index) => {
-                        if (typeof cell !== 'string') return;
-                        if (cell.length > 120000 || cell.startsWith('data:image/') || (cell.startsWith('["data:image/') && cell.length > 100000)) {
-                            row[index] = '';
-                        }
-                    });
-                });
-            });
-
-            return compact;
-        }
-
         function persistTableStateLocally(value) {
-            const serialized = JSON.stringify(value);
-            try {
-                localStorage.setItem(STORAGE_KEY, serialized);
-            } catch (error) {
-                if (!isLocalStorageQuotaError(error)) throw error;
-
-                cleanupStateBackups();
-                try {
-                    localStorage.setItem(STORAGE_KEY, serialized);
-                } catch (retryError) {
-                    if (!isLocalStorageQuotaError(retryError)) throw retryError;
-
-                    const compact = compactTableStateForLocalStorage(value);
-                    localStorage.setItem(STORAGE_KEY, JSON.stringify(compact));
-                }
-            }
+            cache.setItem(STORAGE_KEY, JSON.stringify(value));
         }
 
-        function mergeMonthRows(localRows, remoteRows) {
-            const local = Array.isArray(localRows) ? localRows : [];
-            const remote = Array.isArray(remoteRows) ? remoteRows : [];
-            const result = [];
-            const usedLocalIndexes = new Set();
-
-            const rowSignature = row => {
-                if (!Array.isArray(row)) return '';
-                const company = String(row[0] || '').trim().toLowerCase();
-                const owner = String(row[1] || '').trim().toLowerCase();
-                const date = String(row[2] || '').trim();
-                return company || owner ? `${company}|${owner}|${date}` : '';
-            };
-
-            remote.forEach(remoteRow => {
-                const remoteSignature = rowSignature(remoteRow);
-                let localIndex = -1;
-                if (remoteSignature) {
-                    localIndex = local.findIndex((row, index) =>
-                        !usedLocalIndexes.has(index) && rowSignature(row) === remoteSignature
-                    );
-                }
-                if (localIndex >= 0) {
-                    const merged = remoteRow.slice();
-                    local[localIndex].forEach((value, index) => {
-                        if (value !== '' && value !== null && value !== undefined) merged[index] = value;
-                    });
-                    result.push(merged);
-                    usedLocalIndexes.add(localIndex);
-                } else {
-                    result.push(remoteRow.slice());
-                }
-            });
-
-            local.forEach((row, index) => {
-                if (!usedLocalIndexes.has(index) && rowSignature(row)) result.push(row.slice());
-            });
-            return result;
-        }
-
-        function mergeTableState(localState, remoteState) {
-            if (!localState || typeof localState !== 'object') return remoteState;
-            if (!remoteState || typeof remoteState !== 'object') return localState;
-            const merged = {};
-            for (let month = 1; month <= 12; month++) {
-                merged[month] = mergeMonthRows(localState[month], remoteState[month]);
-            }
-            return merged;
-        }
-
-        function schedulePendingRemotePull(delay = 250) {
+        function schedulePendingRemotePull(delay = 35) {
             if (!pendingRemotePull || pendingRemotePullTimer) return;
             pendingRemotePullTimer = setTimeout(() => {
                 pendingRemotePullTimer = null;
                 if (pendingRemotePull && document.visibilityState === 'visible') {
                     pullAllStatesFromRemote();
                 }
-            }, 250);
+            }, delay);
         }
 
         let manualSaveInProgress = false;
@@ -821,228 +722,247 @@ let replacingRealtimeChannel = false;
             }, duration);
         }
 
-        async function triggerManualSave() {
-            if (manualSaveInProgress) return;
-            manualSaveInProgress = true;
-
-            document.querySelectorAll('.sync-save-btn, .mobile-save-btn').forEach(button => {
-                button.disabled = true;
-                button.style.opacity = '0.72';
+        const dirtyKey = STORAGE_KEY + '_pending';
+        const versionKey = STORAGE_KEY + '_version';
+        let ready = false, failedSave = false, renderedState = null, sending = null;
+        let conflict = false;
+        // One atomic IndexedDB record keeps the table, version and unsent token together.
+        const flagKey = STORAGE_KEY + '_finalized';
+        const fields = [STORAGE_KEY, dirtyKey, flagKey, versionKey];
+        let db, state = {}, writing = 0, persisted = Promise.resolve(true);
+        let revision = null, staleTab = false;
+        const cache = {
+            getItem: key => state[key] ?? null,
+            setItem: (key, value) => { state[key] = String(value); },
+            removeItem: key => { delete state[key]; }
+        };
+        const tabsChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('basma-2026-cache') : null;
+        function readRecord(key = 'current') {
+            return new Promise((resolve,reject) => {
+                const req = db.transaction('orders').objectStore('orders').get(key);
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
             });
-
-            try {
-                saveToLocal();
-            } catch (err) {
-                console.error('Local save failed:', err);
-                showSyncSaveStatus('سەیڤکردنی ناوخۆیی سەرکەوتوو نەبوو!', 'error', 6000);
-                manualSaveInProgress = false;
-                document.querySelectorAll('.sync-save-btn, .mobile-save-btn').forEach(button => {
-                    button.disabled = false;
-                    button.style.opacity = '';
-                });
-                return;
-            }
-
-            if (pushDebounceTimer) {
-                clearTimeout(pushDebounceTimer);
-                pushDebounceTimer = null;
-            }
-            pendingRemoteStates.clear();
-            showSyncSaveStatus('لە سەیڤکردن و هاوسەنگکردندایە...', 'busy', 12000);
-
-            if (!supabaseClient) {
-                showSyncSaveStatus('سەیڤکرا لەسەر ئەم ئامێرە؛ کڵاود بەردەست نییە.', 'error', 6000);
-                manualSaveInProgress = false;
-                document.querySelectorAll('.sync-save-btn, .mobile-save-btn').forEach(button => {
-                    button.disabled = false;
-                    button.style.opacity = '';
-                });
-                return;
-            }
-
-            const allData = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
-            const finalizedVal = localStorage.getItem(STORAGE_KEY + '_finalized');
-            const timeoutPromise = new Promise((_, reject) => {
-                setTimeout(() => reject(new Error('Supabase request timed out')), 15000);
+        }
+        function commitRecord(backup = null) {
+            if (staleTab) { failedSave = true; return Promise.resolve(false); }
+            const snapshot = {...state};
+            const expected = revision;
+            const next = Date.now() + '-' + Math.random();
+            revision = next;
+            writing++;
+            persisted = new Promise((resolve,reject) => {
+                const tx = db.transaction('orders','readwrite');
+                const store = tx.objectStore('orders');
+                const check = store.get('current');
+                check.onsuccess = () => {
+                    if ((check.result?.revision ?? null) !== expected) {
+                        staleTab = true;
+                        tx.abort();
+                        return;
+                    }
+                    if (backup) store.put(backup, 'original');
+                    store.put({revision:next,state:snapshot}, 'current');
+                };
+                tx.oncomplete = () => {
+                    tabsChannel?.postMessage(next);
+                    resolve(true);
+                };
+                tx.onabort = () => reject(tx.error || Error('Another tab changed the table'));
+            }).catch(error => {
+                failedSave = true;
+                console.error(error);
+                showSyncSaveStatus(staleTab ? 'خشتەکە لە پەڕەیەکی تر گۆڕاوە. پێش نوێکردنەوە گۆڕانکارییەکانت کۆپی بکە.' : 'پاشەکەوت نەکرا. بۆشایی ئامێر بپشکنە و پەڕەکە دامەخە.', 'error', 60000);
+                return false;
+            }).finally(() => writing--);
+            return persisted;
+        }
+        async function downloadOriginal() {
+            const old = await readRecord('original');
+            if (!old?.[STORAGE_KEY]) return;
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(new Blob([old[STORAGE_KEY]], {type:'application/json'}));
+            link.download = 'Basma-before-migration.json';
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+        }
+        async function openOrders() {
+            db = await new Promise((resolve,reject) => {
+                const req = indexedDB.open('Basma-2026',1);
+                req.onupgradeneeded = () => req.result.createObjectStore('orders');
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
             });
-
-            try {
-                const savePromise = supabaseClient
-                    .from('project_state')
-                    .upsert([
-                        {
-                            sync_scope: SYNC_SCOPE,
-                            sync_id: SYNC_ID,
-                            state_key: STORAGE_KEY,
-                            state_value: allData,
-                            updated_at: new Date().toISOString()
-                        },
-                        {
-                            sync_scope: SYNC_SCOPE,
-                            sync_id: SYNC_ID,
-                            state_key: STORAGE_KEY + '_finalized',
-                            state_value: finalizedVal,
-                            updated_at: new Date().toISOString()
-                        }
-                    ], { onConflict: 'sync_scope,sync_id,state_key' });
-
-                const { error } = await Promise.race([savePromise, timeoutPromise]);
-                if (error) throw error;
-
-                showSyncSaveStatus('سەیڤکردن و هاوسەنگکردنی مۆبایل و ئایپاد سەرکەوتوو بوو!', 'success');
-            } catch (err) {
-                console.error('Manual save failed:', err);
-                if (isSupabaseQuotaError(err)) remoteSyncBlockedByQuota = true;
-                restorePendingRemoteStates([
-                    { state_key: STORAGE_KEY, state_value: allData },
-                    { state_key: STORAGE_KEY + '_finalized', state_value: finalizedVal }
-                ]);
-                if (isSupabaseQuotaError(err)) {
-                    showSyncSaveStatus('کۆتا داتا تەواو بوو؛ پەیوەندی کڵاود وەستێنرا.', 'error', 8000);
-                } else {
-                    showSyncSaveStatus('سەیڤکرا لەناوخۆ؛ کڵاود سەرکەوتوو نەبوو: ' + (err.message || String(err)), 'error', 8000);
+            const record = await readRecord();
+            if (record) {
+                state = record.state;
+                revision = record.revision;
+            } else {
+                for (const k of fields) if (localStorage.getItem(k) !== null) state[k] = localStorage.getItem(k);
+                if (state[STORAGE_KEY]) JSON.parse(state[STORAGE_KEY]);
+                if (!await commitRecord(state[STORAGE_KEY] ? {...state} : null)) throw Error('Migration failed');
+                for (const k of fields) {
+                    if (state[k] && localStorage.getItem(k) === state[k]) localStorage.removeItem(k);
                 }
-            } finally {
-                manualSaveInProgress = false;
-                document.querySelectorAll('.sync-save-btn, .mobile-save-btn').forEach(button => {
-                    button.disabled = false;
-                    button.style.opacity = '';
-                });
+            }
+            const backup = db.transaction('orders').objectStore('orders').count('original');
+            backup.onsuccess = () => { document.getElementById('old-copy').hidden = !backup.result; };
+            if (tabsChannel) tabsChannel.onmessage = async () => {
+                if (!ready || writing || sending || failedSave) return;
+                const record = await readRecord();
+                if (!record || record.revision === revision || writing || sending || failedSave) return;
+                revision = record.revision;
+                state = record.state;
+                if (renderedState !== cache.getItem(STORAGE_KEY)) loadSavedData();
+                if (pending()) schedulePendingRemotePush(1200);
+            };
+        }
+        function notifyPeers() {
+            if (realtimeConnected) {
+                remoteSyncChannel.send({type:'broadcast',event:'orders-saved',payload:{version:cache.getItem(versionKey)}})
+                    .catch(console.warn);
             }
         }
+        let checkingVersion = false;
+        async function checkVersion() {
+            if (!ready || !supabaseClient || document.hidden || checkingVersion || isPullingFromRemote || pending() || failedSave) return;
+            checkingVersion = true;
+            try {
+                const {data,error} = await scoped(supabaseClient.from('project_state').select('updated_at')).eq('state_key', STORAGE_KEY);
+                if (!error && data?.[0] && data[0].updated_at !== cache.getItem(versionKey)) await pullAllStatesFromRemote();
+            } catch (error) { console.warn(error); }
+            finally { checkingVersion = false; }
+        }
+
+        const pending = () => cache.getItem(dirtyKey);
+        const scoped = query => query.eq('sync_scope', SYNC_SCOPE).eq('sync_id', SYNC_ID);
+        const editing = () => document.activeElement?.matches('table input:not([type=checkbox]):not([readonly]):not(:disabled)');
 
         function schedulePendingRemotePush(delay = 5000) {
-            if (!supabaseClient || remoteSyncBlockedByQuota || navigator.onLine === false ||
-                !pendingRemoteStates.size || pushDebounceTimer) return;
-            pushDebounceTimer = setTimeout(() => {
-                pushDebounceTimer = null;
-                Array.from(pendingRemoteStates.entries()).forEach(([key, value]) => {
-                    pushStateToRemote(key, value);
-                });
-            }, delay);
+            clearTimeout(pushDebounceTimer);
+            if (!ready || !pending() || failedSave || conflict || !supabaseClient || sending) return;
+            pushDebounceTimer = setTimeout(flushChanges, delay);
         }
 
-        function restorePendingRemoteStates(states) {
-            states.forEach(({ state_key, state_value }) => {
-                if (!pendingRemoteStates.has(state_key)) {
-                    pendingRemoteStates.set(state_key, state_value);
+        function flushChanges() {
+            if (sending) return sending;
+            if (!pending() || failedSave || !supabaseClient || conflict) return;
+            clearTimeout(pushDebounceTimer);
+            const token = pending();
+            const current = cache.getItem(STORAGE_KEY);
+            const version = cache.getItem(versionKey);
+            const row = (key, value) => ({sync_scope: SYNC_SCOPE, sync_id: SYNC_ID, state_key:key, state_value:value});
+            sending = (async () => {
+                if (!await persisted || pending() !== token || failedSave) return;
+                const value = JSON.parse(current);
+                if (!value) throw Error('Missing table');
+                const table = supabaseClient.from('project_state');
+                const query = version
+                    ? scoped(table.update({state_value:value})).eq('state_key', STORAGE_KEY).eq('updated_at', version)
+                    : table.insert(row(STORAGE_KEY, value));
+                const {data,error} = await query.select('updated_at');
+                if (error && error.code !== '23505') throw error;
+                if (error || !data?.length) {
+                    // A retry may follow a successful write whose response was lost.
+                    const result = await scoped(supabaseClient.from('project_state').select('state_value,updated_at')).eq('state_key', STORAGE_KEY);
+                    if (result.error) throw result.error;
+                    const remote = result.data?.[0];
+                    if (!remote || !isDeepEqual(remote.state_value, value)) {
+                        if (pending() !== token) return;
+                        conflict = true;
+                        showSyncSaveStatus('داتای کڵاود جیاوازە. کۆپی ناوخۆیی پارێزراوە. بۆ بەراوردکردن سەیڤ دابگرە.', 'error', 60000);
+                        return;
+                    }
+                    cache.setItem(versionKey, remote.updated_at);
+                } else cache.setItem(versionKey, data[0].updated_at);
+                if (pending() !== token) {
+                    commitRecord();
+                    notifyPeers();
+                    return;
                 }
+                const flag = cache.getItem(STORAGE_KEY + '_finalized');
+                const result = await supabaseClient.from('project_state').upsert(row(STORAGE_KEY + '_finalized', flag), {onConflict:'sync_scope,sync_id,state_key'});
+                if (result.error) throw result.error;
+                notifyPeers();
+                if (pending() === token) {
+                    cache.removeItem(dirtyKey);
+                    await commitRecord();
+                }
+            })().catch(error => {
+                console.error(error);
+                showSyncSaveStatus('لە ئامێرەکە پاشەکەوت کرا. ناردن بۆ کڵاود دووبارە دەکرێتەوە.', 'error', 8000);
+            }).finally(() => {
+                sending = null;
+                if (pending()) schedulePendingRemotePush(token === pending() ? 5000 : 40);
+                else if (pendingRemotePull) schedulePendingRemotePull();
             });
-            schedulePendingRemotePush();
+            return sending;
         }
 
-        // Function to push a state key to Supabase
-        function pushStateToRemote(key, value) {
-            if (!supabaseClient || isSyncingFromRemote || remoteSyncBlockedByQuota) return;
-            pendingRemoteStates.set(key, value);
-            if (pushDebounceTimer) clearTimeout(pushDebounceTimer);
-            pushDebounceTimer = setTimeout(async () => {
-                const states = Array.from(pendingRemoteStates, ([state_key, state_value]) => ({
-                    sync_scope: SYNC_SCOPE,
-                    sync_id: SYNC_ID,
-                    state_key,
-                    state_value,
-                    updated_at: new Date().toISOString()
-                }));
-                pendingRemoteStates.clear();
-                pushDebounceTimer = null;
-                if (!states.length) return;
-
-                try {
-                    const { error } = await supabaseClient
-                        .from('project_state')
-                        .upsert(states, {
-                            onConflict: 'sync_scope,sync_id,state_key'
-                        });
-                    if (error) {
-                        if (isSupabaseQuotaError(error)) {
-                            remoteSyncBlockedByQuota = true;
-                            showSyncSaveStatus('کۆتا داتا تەواو بوو؛ زانیارییەکان لەم ئامێرەدا پارێزراون، بەڵام بۆ کڵاود ناچن.', 'error', 8000);
-                        } else {
-                            showSyncSaveStatus('هاوسەنگکردن سەرکەوتوو نەبوو؛ دووبارە هەوڵ دەدرێت.', 'error', 8000);
-                        }
-                        console.error('Supabase push error:', error.message);
-                        restorePendingRemoteStates(states);
-                    }
-                } catch (err) {
-                    if (isSupabaseQuotaError(err)) {
-                        remoteSyncBlockedByQuota = true;
-                        showSyncSaveStatus('کۆتا داتا تەواو بوو؛ زانیارییەکان لەم ئامێرەدا پارێزراون، بەڵام بۆ کڵاود ناچن.', 'error', 8000);
-                    } else {
-                        showSyncSaveStatus('هاوسەنگکردن سەرکەوتوو نەبوو؛ دووبارە هەوڵ دەدرێت.', 'error', 8000);
-                    }
-                    console.error('Failed to push state:', err);
-                    restorePendingRemoteStates(states);
+        async function triggerManualSave() {
+            if (manualSaveInProgress || !ready) return;
+            manualSaveInProgress = true;
+            try {
+                if (conflict) {
+                    const link = document.createElement('a');
+                    link.href = URL.createObjectURL(new Blob([cache.getItem(STORAGE_KEY)], {type:'application/json'}));
+                    link.download = 'Basma-local-' + Date.now() + '.json';
+                    link.click();
+                    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+                    if (!confirm('کۆپی JSON داگیرا؟ بۆ گۆڕینی خشتەی ناوخۆیی بە خشتەی کڵاود OK دابگرە. بۆ پاراستنی خشتەی ناوخۆیی Cancel دابگرە.')) return;
+                    await pullAllStatesFromRemote(true);
+                    return;
                 }
-            }, 500);
+                if (!await saveToLocal(true)) return;
+                await flushChanges();
+                if (!pending()) showSyncSaveStatus('پاشەکەوت کرا');
+                else if (!supabaseClient) showSyncSaveStatus('تەنها لە ئامێرەکە پاشەکەوت کرا', 'error');
+            } finally { manualSaveInProgress = false; }
         }
 
-        // Function to pull all states from Supabase on load
-        async function pullAllStatesFromRemote() {
-            if (!supabaseClient || remoteSyncBlockedByQuota || isPullingFromRemote || document.visibilityState === 'hidden') return;
-            
-            const isEditing = document.activeElement && 
-                               document.activeElement.tagName === 'INPUT' && 
-                               document.activeElement.closest('table');
-            if (isEditing) {
+        async function pullAllStatesFromRemote(resolveConflict = false) {
+            if (!ready || !supabaseClient || document.hidden || failedSave) return;
+            if (isPullingFromRemote || editing() || sending || (pending() && !resolveConflict)) {
                 pendingRemotePull = true;
                 return;
             }
+            const token = pending(), before = renderedState;
             isPullingFromRemote = true;
+            pendingRemotePull = false;
             try {
-                const { data, error } = await supabaseClient
-                    .from('project_state')
-                    .select('state_key, state_value')
-                    .eq('sync_scope', SYNC_SCOPE)
-                    .eq('sync_id', SYNC_ID);
-                
+                const {data,error} = await scoped(supabaseClient.from('project_state').select('state_key,state_value,updated_at'))
+                    .in('state_key', [STORAGE_KEY, STORAGE_KEY + '_finalized']);
                 if (error) throw error;
-                
-                pendingRemotePull = false;
-                if (data && data.length > 0) {
-                    isSyncingFromRemote = true;
-                    let dataChanged = false;
-                    data.forEach(item => {
-                        const localVal = localStorage.getItem(item.state_key);
-                        let isDifferent = false;
-                        try {
-                            const localObj = localVal ? JSON.parse(localVal) : null;
-                            isDifferent = !isDeepEqual(localObj, item.state_value);
-                        } catch (e) {
-                            isDifferent = true;
-                        }
-                        if (isDifferent) {
-                            if (item.state_key === STORAGE_KEY) {
-                                // The latest remote state is authoritative. Merging by
-                                // replacing old local values here causes stale device
-                                // data to keep winning and prevents updates from syncing.
-                                persistTableStateLocally(item.state_value);
-                            } else {
-                                localStorage.setItem(item.state_key, JSON.stringify(item.state_value));
-                            }
-                            dataChanged = true;
-                        }
-                    });
-                    if (dataChanged) {
-                        loadSavedData();
-                    }
-                }
-            } catch (err) {
-                if (isLocalStorageQuotaError(err)) {
-                    showSyncSaveStatus('بۆشایی پاشەکەوتی ئامێر پڕە؛ نوێکارییەکان لە کڵاود وەرنەگیراون.', 'error', 8000);
-                } else if (isSupabaseQuotaError(err)) {
-                    remoteSyncBlockedByQuota = true;
-                    showSyncSaveStatus('کۆتا داتا تەواو بوو؛ هاوسەنگکردنی کڵاود وەستێنرا.', 'error', 8000);
-                } else {
-                    showSyncSaveStatus('وەرگرتنی نوێکارییەکان لە کڵاود سەرکەوتوو نەبوو: ' + (err.message || String(err)), 'error', 8000);
+                if (editing() || failedSave || sending || pending() !== token || renderedState !== before || cache.getItem(STORAGE_KEY) !== before) {
                     pendingRemotePull = true;
-                    schedulePendingRemotePull(5000);
+                    schedulePendingRemotePull();
+                    return;
                 }
-                console.error('Failed to pull remote states:', err.message || err);
-            } finally {
-                isSyncingFromRemote = false;
-                isPullingFromRemote = false;
-            }
+                const main = data.find(item => item.state_key === STORAGE_KEY);
+                if (!main) return;
+                const value = main.state_value;
+                for (let m=1; m<=12; m++) {
+                    if (!Array.isArray(value?.[m]) || !value[m].every(r => Array.isArray(r) && r.length >= 15 && r.length <= 17)) throw Error('Invalid table');
+                }
+                const flag = data.find(item => item.state_key === STORAGE_KEY + '_finalized');
+                const changed = !isDeepEqual(JSON.parse(before), value);
+                // The imported legacy copy is archived in IndexedDB. Unsent edits are guarded above.
+                const previousVersion = cache.getItem(versionKey);
+                const previousFlag = cache.getItem(flagKey);
+                if (changed) persistTableStateLocally(value);
+                if (flag) cache.setItem(STORAGE_KEY + '_finalized', String(flag.state_value));
+                cache.setItem(versionKey, main.updated_at);
+                if (resolveConflict) { cache.removeItem(dirtyKey); conflict = false; }
+                if (changed || resolveConflict || previousVersion !== main.updated_at || previousFlag !== cache.getItem(flagKey)) commitRecord();
+                if (changed) loadSavedData();
+                else if (flag && previousFlag !== cache.getItem(flagKey)) {
+                    document.body.classList.toggle('finalized', String(flag.state_value) === '1');
+                    applyDriverEditModeBasedOnViewport();
+                }
+            } catch (error) {
+                console.error(error);
+                showSyncSaveStatus('داتای کڵاود وەرنەگیرا. کۆپی ناوخۆیی بپارێزە.', 'error', 8000);
+            } finally { isPullingFromRemote = false; if (pendingRemotePull && !editing() && !pending()) schedulePendingRemotePull(); }
         }
 
         function scheduleRealtimeReconnect(delay) {
@@ -1077,6 +997,11 @@ let replacingRealtimeChannel = false;
             if (!supabaseClient || remoteSyncBlockedByQuota || remoteSyncChannel) return;
             remoteSyncChannel = supabaseClient
                 .channel('public:project_state')
+                .on('broadcast', {event:'orders-saved'}, ({payload}) => {
+                    if (payload?.version === cache.getItem(versionKey)) return;
+                    pendingRemotePull = true;
+                    schedulePendingRemotePull(0);
+                })
                 .on('postgres_changes', {
                     event: '*',
                     schema: 'public',
@@ -1084,49 +1009,9 @@ let replacingRealtimeChannel = false;
                     filter: `sync_scope=eq.${SYNC_SCOPE}`
                 }, (payload) => {
                     const item = payload.new || payload.old;
-                    if (!item || item.sync_id !== SYNC_ID) return;
-                    
-                    const isEditing = document.activeElement && 
-                                      document.activeElement.tagName === 'INPUT' && 
-                                      document.activeElement.closest('table');
-                    if (isEditing) {
-                        pendingRemotePull = true;
-                        return;
-                    }
-
-                    const localVal = localStorage.getItem(item.state_key);
-                    let isDifferent = payload.eventType === 'DELETE';
-                    if (!isDifferent) {
-                        try {
-                            const localObj = localVal ? JSON.parse(localVal) : null;
-                            isDifferent = !isDeepEqual(localObj, item.state_value);
-                        } catch (e) {
-                            isDifferent = true;
-                        }
-                    }
-
-                    if (isDifferent) {
-                        isSyncingFromRemote = true;
-                        try {
-                            if (payload.eventType === 'DELETE') {
-                                localStorage.removeItem(item.state_key);
-                            } else {
-                                if (item.state_key === STORAGE_KEY) {
-                                    // Apply remote updates directly. The sending device
-                                    // already saved the complete table before publishing.
-                                    persistTableStateLocally(item.state_value);
-                                } else {
-                                    localStorage.setItem(item.state_key, JSON.stringify(item.state_value));
-                                }
-                            }
-                            loadSavedData();
-                        } catch (err) {
-                            console.error('Failed to apply realtime state:', err);
-                            showSyncSaveStatus('وەرگرتنی نوێکارییەکان لە کڵاود سەرکەوتوو نەبوو.', 'error', 8000);
-                        } finally {
-                            isSyncingFromRemote = false;
-                        }
-                    }
+                    if (item?.sync_id !== SYNC_ID || (item.state_key === STORAGE_KEY && item.updated_at === cache.getItem(versionKey))) return;
+                    pendingRemotePull = true;
+                    schedulePendingRemotePull();
                 })
                 .subscribe((status, error) => {
                     if (status === 'SUBSCRIBED') {
@@ -1152,45 +1037,16 @@ let replacingRealtimeChannel = false;
                 });
         }
 
-        function pushStatesToRemoteImmediate(states) {
-            if (!supabaseClient || remoteSyncBlockedByQuota) return;
-            const payload = states.map(({ key, value }) => ({
-                sync_scope: SYNC_SCOPE,
-                sync_id: SYNC_ID,
-                state_key: key,
-                state_value: value,
-                updated_at: new Date().toISOString()
-            }));
-            supabaseClient
-                .from('project_state')
-                .upsert(payload, {
-                    onConflict: 'sync_scope,sync_id,state_key'
-                }).then(({error}) => {
-                    if (error) {
-                        if (isSupabaseQuotaError(error)) {
-                            remoteSyncBlockedByQuota = true;
-                            showSyncSaveStatus('کۆتا داتا تەواو بوو؛ نوێکارییەکان لەم ئامێرەدا پارێزراون، بەڵام بۆ کڵاود ناچن.', 'error', 8000);
-                        } else {
-                            showSyncSaveStatus('ناردنی نوێکاری بۆ کڵاود سەرکەوتوو نەبوو: ' + (error.message || String(error)), 'error', 8000);
-                        }
-                        console.error('Supabase immediate push error:', error.message);
-                        restorePendingRemoteStates(payload.map(({ state_key, state_value }) => ({ state_key, state_value })));
-                    }
-                }).catch(err => {
-                    if (isSupabaseQuotaError(err)) {
-                        remoteSyncBlockedByQuota = true;
-                        showSyncSaveStatus('کۆتا داتا تەواو بوو؛ نوێکارییەکان لەم ئامێرەدا پارێزراون، بەڵام بۆ کڵاود ناچن.', 'error', 8000);
-                    } else {
-                        showSyncSaveStatus('ناردنی نوێکاری بۆ کڵاود سەرکەوتوو نەبوو: ' + (err.message || String(err)), 'error', 8000);
-                    }
-                    console.error('Failed to push state immediately:', err);
-                    restorePendingRemoteStates(payload.map(({ state_key, state_value }) => ({ state_key, state_value })));
-                });
-        }
-
-        function saveToLocal(isImmediate) {
-            const allData = {};
-            for (let m = 1; m <= 12; m++) {
+        function saveToLocal(isImmediate, changedTable) {
+            if (!ready) return;
+            const retryFull = failedSave;
+            failedSave = true;
+            try {
+                const previous = cache.getItem(STORAGE_KEY);
+                if (previous !== renderedState) throw Error('داتا لە پەڕەیەکی تر گۆڕاوە. پێش نوێکردنەوە گۆڕانکارییەکانت کۆپی بکە.');
+                const allData = changedTable && previous && !retryFull ? JSON.parse(previous) : {};
+                for (let m = 1; m <= 12; m++) {
+                if (!retryFull && changedTable && previous && changedTable.id !== 'table-m-' + m) continue;
                 const table = document.getElementById(`table-m-${m}`);
                 if(!table) continue;
                 const rows = table.querySelectorAll('.table-body tr');
@@ -1207,24 +1063,20 @@ let replacingRealtimeChannel = false;
                 });
                 allData[m] = monthData;
             }
-            persistTableStateLocally(allData);
-            const finalizedVal = document.body.classList.contains('finalized') ? '1' : '0';
-            localStorage.setItem(STORAGE_KEY + '_finalized', finalizedVal);
-
-            // Push to Supabase Realtime Sync
-            if (isImmediate) {
-                if (pushDebounceTimer) {
-                    clearTimeout(pushDebounceTimer);
-                    pushDebounceTimer = null;
-                }
-                pendingRemoteStates.clear();
-                pushStatesToRemoteImmediate([
-                    { key: STORAGE_KEY, value: allData },
-                    { key: STORAGE_KEY + '_finalized', value: finalizedVal }
-                ]);
-            } else {
-                pushStateToRemote(STORAGE_KEY, allData);
-                pushStateToRemote(STORAGE_KEY + '_finalized', finalizedVal);
+                const flag = document.body.classList.contains('finalized') ? '1' : '0';
+                const token = Date.now() + '-' + Math.random();
+                const serialized = JSON.stringify(allData);
+                cache.setItem(dirtyKey, token);
+                cache.setItem(flagKey, flag);
+                cache.setItem(STORAGE_KEY, serialized);
+                renderedState = serialized;
+                failedSave = false;
+                const saved = commitRecord();
+                schedulePendingRemotePush(isImmediate ? 0 : 120);
+                return saved;
+            } catch (error) {
+                showSyncSaveStatus(isLocalStorageQuotaError(error) ? 'بیرگە پڕە، پاشەکەوت نەکرا. پەڕەکە دامەخە.' : error.message, 'error', 30000);
+                throw error;
             }
         }
 
@@ -1268,9 +1120,10 @@ let replacingRealtimeChannel = false;
                 console.error("Error capturing active input focus:", err);
             }
 
-            const saved = localStorage.getItem(STORAGE_KEY);
-            const finalizedFlag = localStorage.getItem(STORAGE_KEY + '_finalized');
-            if (finalizedFlag === '1') {
+            const saved = cache.getItem(STORAGE_KEY);
+            renderedState = saved;
+            const finalizedFlag = cache.getItem(STORAGE_KEY + '_finalized');
+            if (finalizedFlag === '1' || finalizedFlag === '"1"') {
                 document.body.classList.add('finalized');
             } else {
                 document.body.classList.remove('finalized');
@@ -1377,7 +1230,6 @@ let replacingRealtimeChannel = false;
             const totIn = r.querySelector('.tot-in');
             if(totIn) totIn.value = Math.round(m2 * pr);
             updateTotals();
-            saveToLocal();
         }
 
         function updateTotals() {
@@ -1819,21 +1671,17 @@ let replacingRealtimeChannel = false;
         };
         window.onclick = () => document.getElementById('context-menu').style.display='none';
         
-        window.onload = initT1;
+        document.addEventListener('DOMContentLoaded', initT1);
         window.addEventListener('resize', applyDriverEditModeBasedOnViewport);
         window.addEventListener('resize', updateFooterLabelColspan);
-        window.addEventListener('beforeunload', () => {
-            try {
-                saveToLocal();
-            } catch (error) {
-                console.error('Final local save failed:', error);
-            }
+        window.addEventListener('beforeunload', event => {
+            if (failedSave || writing) { event.preventDefault(); event.returnValue = ''; }
         });
         document.addEventListener('input', (e) => {
             if (e.target.tagName === 'INPUT' && e.target.closest('.table-body') &&
                 e.target.type !== 'checkbox' && e.target.type !== 'radio') {
                 try {
-                    saveToLocal();
+                    saveToLocal(false, e.target.closest("table"));
                     adjustInputWidth(e.target);
                 } catch (error) {
                     console.error('Automatic local save failed:', error);
@@ -1845,7 +1693,7 @@ let replacingRealtimeChannel = false;
             if (e.target.tagName === 'INPUT' && e.target.closest('.table-body') &&
                 (e.target.type === 'checkbox' || e.target.type === 'radio')) {
                 try {
-                    saveToLocal();
+                    saveToLocal(false, e.target.closest("table"));
                 } catch (error) {
                     console.error('Automatic local save failed:', error);
                     showSyncSaveStatus('سەیڤکردنی ناوخۆیی سەرکەوتوو نەبوو؛ تکایە شوێنی بەتاڵ بکەرەوە.', 'error', 6000);
@@ -1858,7 +1706,7 @@ let replacingRealtimeChannel = false;
                 if (row && inputs.indexOf(e.target) === 2) {
                     try {
                         sortRowsByDate(tbody, 'desc');
-                        saveToLocal();
+                        saveToLocal(false, e.target.closest("table"));
                     } catch (error) {
                         console.error('Date sorting failed:', error);
                         showSyncSaveStatus('سۆرتکردنی بەروار سەرکەوتوو نەبوو.', 'error', 6000);
@@ -1872,6 +1720,7 @@ let replacingRealtimeChannel = false;
             }
         });
         document.addEventListener('visibilitychange', () => {
+            if (document.hidden && pending()) flushChanges();
             if (document.visibilityState === 'visible') {
                 if (pendingRemotePull) schedulePendingRemotePull();
                 else pullAllStatesFromRemote();
@@ -1925,7 +1774,7 @@ let replacingRealtimeChannel = false;
 
         function setLanguage(lang) {
             if (!i18n[lang]) return;
-            localStorage.setItem(LANG_KEY, lang);
+            try { localStorage.setItem(LANG_KEY, lang); } catch (error) { console.warn(error); }
             // set document language and direction
             document.documentElement.lang = lang;
             if (lang === 'en') document.documentElement.dir = 'ltr';
@@ -1973,7 +1822,8 @@ let replacingRealtimeChannel = false;
 
 
         window.addEventListener('storage', (e) => {
-            if (e.key === '2026_data') {
+
+            if (e.key === '2026_data' || e.key?.startsWith('2026_data:')) {
                 checkIncomingData();
             }
         });
@@ -2035,7 +1885,6 @@ let replacingRealtimeChannel = false;
                     inp.style.background = '#e9ecef';
                 });
             }
-            localStorage.setItem(STORAGE_KEY + '_finalized', '1');
             saveToLocal();
             alert('کۆتا ئاپدێت هاتووە — بۆ بینینی بەشی نوێ لە مۆبایل دەگۆڕێت');
         }

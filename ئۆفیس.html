@@ -525,7 +525,7 @@
              }
         });
 
-        localStorage.setItem('2026_data', JSON.stringify(sharedData));
+        localStorage.setItem('2026_data:' + Date.now() + ':' + Math.random(), JSON.stringify(sharedData));
         localStorage.setItem('2026_table_rows', JSON.stringify(rows));
         window.location.href = "2026.html";
     }

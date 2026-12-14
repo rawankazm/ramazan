@@ -431,7 +431,7 @@
             color: document.getElementById("color_val").value,
             system: "تیل20" 
         };
-        localStorage.setItem('2026_data', JSON.stringify(data));
+        localStorage.setItem('2026_data:' + Date.now() + ':' + Math.random(), JSON.stringify(data));
         alert("پاشەکەوت کرا");
         window.location.href = "2026.html";
     }

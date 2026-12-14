@@ -513,7 +513,7 @@
             date: document.getElementById("todayDate").value,
             system: "سلایدینگ"
         };
-        localStorage.setItem('2026_data', JSON.stringify(sharedData));
+        localStorage.setItem('2026_data:' + Date.now() + ':' + Math.random(), JSON.stringify(sharedData));
         let rows = [];
         document.querySelectorAll('#table-body tr').forEach(tr => {
              let w = tr.querySelector('.w-in').value;

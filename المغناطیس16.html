@@ -538,7 +538,7 @@
         };
 
         localStorage.setItem('transfer_data', JSON.stringify(dataToMain));
-        localStorage.setItem('2026_data', JSON.stringify(dataToMain));
+        localStorage.setItem('2026_data:' + Date.now() + ':' + Math.random(), JSON.stringify(dataToMain));
         
         alert("داتاکان بە سەرکەوتوویی نێردران بۆ Main_System");
         window.location.href = "2026.html";

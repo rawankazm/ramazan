@@ -400,7 +400,7 @@
             glass_type: document.getElementById("glass_type").value,
             system: "میل 16"
         };
-        localStorage.setItem('2026_data', JSON.stringify(data));
+        localStorage.setItem('2026_data:' + Date.now() + ':' + Math.random(), JSON.stringify(data));
         window.location.href = "2026.html";
     }
 
@@ -541,11 +541,7 @@
             saveGlassDesignOrderContext("میل 16", glassType);
             localStorage.setItem('glass_orders_2026', JSON.stringify(allData));
             
-            try {
-                let d = JSON.parse(localStorage.getItem('2026_data') || '{}');
-                d.glass_type = glassType;
-                localStorage.setItem('2026_data', JSON.stringify(d));
-            } catch(e) {}
+
 
             window.location.href = "جام میل16.html?glass=" + encodeURIComponent(glassType);
         } else alert("تکایە سەرەتا قیاسەکان داخل بکە!");

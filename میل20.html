@@ -649,7 +649,7 @@ function calculate(el) {
             date: document.getElementById("todayDate").value
         };
  
-        localStorage.setItem('2026_data', JSON.stringify(newData));
+        localStorage.setItem('2026_data:' + Date.now() + ':' + Math.random(), JSON.stringify(newData));
         let entries = JSON.parse(localStorage.getItem('all_orders_2026')) || [];
         entries.push({...newData, id: Date.now()});
         localStorage.setItem('all_orders_2026', JSON.stringify(entries));

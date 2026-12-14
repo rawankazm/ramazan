@@ -1013,13 +1013,10 @@ let replacingRealtimeChannel = false;
                         }
                         if (isDifferent) {
                             if (item.state_key === STORAGE_KEY) {
-                                let localState = null;
-                                try {
-                                    localState = localVal ? JSON.parse(localVal) : null;
-                                } catch (error) {}
-                                const mergedState = mergeTableState(localState, item.state_value);
-                                persistTableStateLocally(mergedState);
-                                pushStatesToRemoteImmediate([{ key: STORAGE_KEY, value: mergedState }]);
+                                // The latest remote state is authoritative. Merging by
+                                // replacing old local values here causes stale device
+                                // data to keep winning and prevents updates from syncing.
+                                persistTableStateLocally(item.state_value);
                             } else {
                                 localStorage.setItem(item.state_key, JSON.stringify(item.state_value));
                             }
@@ -1115,13 +1112,9 @@ let replacingRealtimeChannel = false;
                                 localStorage.removeItem(item.state_key);
                             } else {
                                 if (item.state_key === STORAGE_KEY) {
-                                    let localState = null;
-                                    try {
-                                        localState = localVal ? JSON.parse(localVal) : null;
-                                    } catch (error) {}
-                                    const mergedState = mergeTableState(localState, item.state_value);
-                                    persistTableStateLocally(mergedState);
-                                    pushStatesToRemoteImmediate([{ key: STORAGE_KEY, value: mergedState }]);
+                                    // Apply remote updates directly. The sending device
+                                    // already saved the complete table before publishing.
+                                    persistTableStateLocally(item.state_value);
                                 } else {
                                     localStorage.setItem(item.state_key, JSON.stringify(item.state_value));
                                 }

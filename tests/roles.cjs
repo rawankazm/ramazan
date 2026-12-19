@@ -10,6 +10,7 @@ insert into project_state(state_key,sync_scope,sync_id,state_value) values('ds_m
 grant all on project_state to anon,authenticated;`);
 const sql=fs.readFileSync(require('path').join(__dirname,'../supabase/roles.sql'),'utf8');
 await db.exec(sql);await db.exec(sql);
+await db.exec(fs.readFileSync(require('path').join(__dirname,'../supabase/ready.sql'),'utf8'));
 const q=async sql=>(await db.query(sql)).rows[0];
 const denied=async sql=>assert.rejects(()=>q(sql));
 const admin=(await q('select id from auth.users')).id;
@@ -29,6 +30,10 @@ assert.equal(await q("delete from project_state returning id"),undefined);
 await denied("insert into project_state(state_key) values('x')");
 await denied(`select * from basma_dispatch((select updated_at from project_state),'[{"month":1,"index":0,"driver":"K","sent":true,"price":55}]')`);
 await q(`select * from basma_dispatch((select updated_at from project_state),'[{"month":1,"index":0,"driver":"K","sent":true}]')`);
+await denied(`select * from basma_dispatch((select updated_at from project_state),'[{"month":1,"index":0,"driver":"K","sent":true,"ready":"true"}]')`);
+await q(`select * from basma_dispatch((select updated_at from project_state),'[{"month":1,"index":0,"driver":"K","sent":true,"ready":true}]')`);
+await q(`select * from basma_dispatch((select updated_at from project_state),'[{"month":1,"index":0,"driver":"K","sent":true}]')`);
+assert.equal((await q('select state_value from project_state')).state_value['1'][0][3],true);
 const r=(await q('select state_value from project_state')).state_value['1'][0];assert.equal(r[14],true);assert.equal(r[15],'K');assert.equal(r[0],'A');
 assert.equal(await q(`select * from basma_dispatch('2000-01-01'::timestamptz,'[{"month":1,"index":0,"driver":"stale","sent":false}]')`),undefined);
 await db.exec("reset role;set role authenticated;set test.uid='"+admin+"'");

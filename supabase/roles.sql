@@ -82,7 +82,7 @@ create policy basma_admin on public.project_state for all to authenticated
  using(public.basma_role()='admin' and sync_scope='client' and sync_id='shared_ramazan_2026')
  with check(public.basma_role()='admin' and sync_scope='client' and sync_id='shared_ramazan_2026');
 
--- Dispatchers never submit a replacement table. Indices 14 and 15 are the only writable cells.
+-- Dispatchers never submit a replacement table. Indices 3, 14 and 15 are the only writable cells.
 create or replace function public.basma_dispatch(expected timestamptz, changes jsonb)
 returns table(updated_at timestamptz) language plpgsql security definer set search_path='' as $$
 declare snapshot jsonb; item jsonb; m int; n int; line jsonb; record_id uuid;
@@ -98,10 +98,14 @@ begin
    line := snapshot->(m::text)->n;
    if m is null or m not between 1 and 12 or n is null or n<0
       or jsonb_typeof(line) is distinct from 'array' or jsonb_array_length(line)<>16
+      or (item ? 'ready' and jsonb_typeof(item->'ready') is distinct from 'boolean')
       or jsonb_typeof(item->'sent') is distinct from 'boolean'
       or jsonb_typeof(item->'driver') is distinct from 'string'
       or length(item->>'driver')>160
-      or item - array['month','index','sent','driver'] <> '{}'::jsonb then raise exception 'Invalid dispatch'; end if;
+      or item - array['month','index','ready','sent','driver'] <> '{}'::jsonb then raise exception 'Invalid dispatch'; end if;
+   if item ? 'ready' then
+     snapshot := jsonb_set(snapshot,array[m::text,n::text,'3'],item->'ready',false);
+   end if;
    snapshot := jsonb_set(snapshot,array[m::text,n::text,'14'],item->'sent',false);
    snapshot := jsonb_set(snapshot,array[m::text,n::text,'15'],item->'driver',false);
  end loop;

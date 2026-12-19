@@ -359,7 +359,7 @@
                 <td><input type="text"></td>
                 <td><input type="text"></td>
                 <td><input type="text" value="${getDefaultDateString(m)}"></td>
-                <td style="text-align:center"><input type="checkbox" class="mobile-edit"></td>
+                <td style="text-align:center"><input type="checkbox" class="mobile-edit ready-editable"></td>
                 <td><input type="number" class="count-in" oninput="updateTotals()"></td>
                 <td><input type="number" class="m2-in" oninput="calcT1(this)"></td>
                 <td><input type="number" class="pr-in" oninput="calcT1(this)"></td>
@@ -466,7 +466,7 @@
                     <td><input type="text" value="${attribute(data.company)}"></td>
                     <td><input type="text" value="${attribute(data.owner)}"></td>
                     <td><input type="text" value="${attribute(dateStr)}"></td>
-                    <td style="text-align:center"><input type="checkbox" class="mobile-edit"></td>
+                    <td style="text-align:center"><input type="checkbox" class="mobile-edit ready-editable"></td>
                     <td><input type="number" class="count-in" oninput="updateTotals()" value="${attribute(data.q_total)}"></td>
                     <td><input type="number" class="m2-in" oninput="calcT1(this)" value="${attribute(data.m2_total)}"></td>
                     <td><input type="number" class="pr-in" oninput="calcT1(this)"></td>
@@ -574,7 +574,7 @@
                     <td><input type="text"></td>
                     <td><input type="text"></td>
                     <td><input type="text"></td>
-                    <td style="text-align:center"><input type="checkbox" class="mobile-edit"></td>
+                    <td style="text-align:center"><input type="checkbox" class="mobile-edit ready-editable"></td>
                     <td><input type="number" class="count-in" oninput="updateTotals()"></td>
                     <td><input type="number" class="m2-in" oninput="calcT1(this)"></td>
                     <td><input type="number" class="pr-in" oninput="calcT1(this)"></td>
@@ -1033,8 +1033,8 @@ let replacingRealtimeChannel = false;
                         for (let m=1; m<=12; m++) {
                             value[m].forEach((line,index) => {
                                 const old = original[m][index];
-                                if (old && (old[14]!==line[14] || old[15]!==line[15]))
-                                    changes.push({month:m,index,sent:line[14],driver:line[15]});
+                                if (old && (old[3]!==line[3] || old[14]!==line[14] || old[15]!==line[15]))
+                                    changes.push({month:m,index,...(old[3]!==line[3] ? {ready:line[3]} : {}),sent:line[14],driver:line[15]});
                             });
                         }
                         if (!changes.length) {
@@ -1280,6 +1280,7 @@ let replacingRealtimeChannel = false;
                         const [sent,driver] = row.querySelectorAll('.driver-editable');
                         const line = allData[m][index];
                         if (line?.length === 16) {
+                            line[3]=row.querySelector('.ready-editable').checked;
                             line[14]=sent.checked;
                             line[15]=driver.value;
                         }
@@ -2099,7 +2100,7 @@ let replacingRealtimeChannel = false;
             }
             const allInputs = Array.isArray(rows) ? rows.flatMap(r=>Array.from(r.querySelectorAll('input'))) : document.querySelectorAll('table input');
             allInputs.forEach(inp => {
-                inp.disabled = !account || (dispatcher() && !inp.classList.contains('driver-editable'));
+                inp.disabled = !account || (dispatcher() && !inp.matches('.driver-editable,.ready-editable'));
                 if (inp.classList.contains('driver-editable') && inp.type==='text') inp.maxLength=160;
             });
         }

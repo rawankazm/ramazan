@@ -23,13 +23,16 @@ const go=f=>p.goto('https://local.test/'+f+'.html');
 async function login(role){await p.fill('[name=email]',role+'@local.test');await p.fill('[name=password]','test-only-123');await p.click('form button')}
 await go('Dashboard');await p.waitForURL('**/login.html');await login('user');await p.waitForURL('**/2026.html');
 await p.waitForFunction(()=>ready&&initialRemoteLoadComplete);
-assert.equal(await p.locator('tbody input:enabled:not(.driver-editable)').count(),0);
-assert.equal(await p.locator('tbody input:enabled').count(),24);
+assert.equal(await p.locator('tbody input:enabled:not(.driver-editable,.ready-editable)').count(),0);
+assert.equal(await p.locator('tbody input:enabled').count(),36);
 assert.equal(await p.locator('.row-grip').count(),0);
 assert.equal(await p.locator('.toolbar-add-btn').isVisible(),false);
 await p.evaluate(()=>{const [sent,name]=document.querySelectorAll('#table-m-1 .driver-editable');sent.checked=true;name.value='Driver';name.dispatchEvent(new Event('input',{bubbles:true}))});
 await p.waitForFunction(()=>window.sent&&!pending());
 assert.deepEqual(await p.evaluate(()=>window.sent.changes),[{month:1,index:0,sent:true,driver:'Driver'}]);
+await p.evaluate(()=>{document.querySelector('#table-m-1 .ready-editable').click()});
+await p.waitForFunction(()=>window.sent.changes[0].ready===true&&!pending());
+assert.deepEqual(await p.evaluate(()=>window.sent.changes),[{month:1,index:0,ready:true,sent:true,driver:'Driver'}]);
 await go('users');await p.waitForURL('**/2026.html');await p.click('.account-nav button');await p.waitForURL('**/login.html');
 await login('admin');await p.waitForURL('**/Dashboard.html');await p.click('.account-nav a');
 await p.fill('[name=email]','new@local.test');await p.fill('[name=password]','test-only-123');await p.fill('[name=repeat]','test-only-123');await p.click('#enroll button');await p.waitForSelector('[data-ok=true]');
